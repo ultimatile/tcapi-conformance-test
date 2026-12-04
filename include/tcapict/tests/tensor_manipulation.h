@@ -1285,13 +1285,15 @@ void expect_vector_3(tcapi_test_fixture<TenT> &fix, const TenT &tensor,
 // Element (i, j) of the `cols`-column matrix set_diag_input sets:
 // `diagonal[i]` when i == j, and otherwise the non-zero 0.25 + cols * i + j,
 // which differs for each off-diagonal element and is exact in single precision,
-// so that an extraction that sums a row or a column, or reads an off-diagonal
-// element, does not pass: every off-diagonal value ends in .25. Callers pass
-// distinct diagonal values that are exact in single precision and end in .5 or
-// are 0, so that neither does a reordered one.
+// so that an extraction that reads an off-diagonal element, or sums a row or a
+// column that holds one, does not pass: every off-diagonal value ends in .25.
+// Callers pass distinct diagonal values that are exact in single precision and
+// end in .5 or are 0, so that neither does a reordered one. A diagonal
+// coordinate is asserted to index `diagonal`.
 template <std::size_t K>
 double diag_input_value(const double (&diagonal)[K], std::size_t cols,
                         std::size_t i, std::size_t j) {
+  TCAPICT_ASSERT(i != j || i < K);
   return i == j ? diagonal[i] : 0.25 + static_cast<double>(cols * i + j);
 }
 
@@ -1305,10 +1307,16 @@ tcapi::shape_t<TenT> shape_2d(std::size_t rows, std::size_t cols) {
 
 // `values[i]` as a function of the first-order coordinate {i}, for
 // TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS. It refers to `values`, which must
-// outlive it.
+// outlive it. The coordinate functions here assert the coordinate's length
+// and range before reading by it, so that a sweep over a shape the backend
+// reports differently from the one asserted fails by exception; they run in
+// the suite's own frames, not in the backend's.
 template <typename TenT, std::size_t K>
 auto vector_at(const double (&values)[K]) {
-  return [&values](const tcapi::elem_coors_t<TenT> &c) { return values[c[0]]; };
+  return [&values](const tcapi::elem_coors_t<TenT> &c) {
+    TCAPICT_ASSERT(c.size() == 1 && static_cast<std::size_t>(c[0]) < K);
+    return values[c[0]];
+  };
 }
 
 // diag_input_value(diagonal, cols, i, j) as a function of the coordinate
@@ -1317,6 +1325,7 @@ auto vector_at(const double (&values)[K]) {
 template <typename TenT, std::size_t K>
 auto diag_input_at(const double (&diagonal)[K], std::size_t cols) {
   return [&diagonal, cols](const tcapi::elem_coors_t<TenT> &c) {
+    TCAPICT_ASSERT(c.size() == 2);
     return diag_input_value(diagonal, cols, c[0], c[1]);
   };
 }
@@ -1401,6 +1410,7 @@ inline constexpr double transposed_source_diagonal[2] = {1.5, -2.5};
 // (j, i), as a function of the coordinate {i, j}.
 template <typename TenT> auto transposed_input_at() {
   return [](const tcapi::elem_coors_t<TenT> &c) {
+    TCAPICT_ASSERT(c.size() == 2);
     return diag_input_value(transposed_source_diagonal, 2, c[1], c[0]);
   };
 }
@@ -1478,9 +1488,9 @@ void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
   auto listed = vector_at<TenT>(expected);
 
   auto vector = tcapi::zeros<TenT>(ctx, {3});
-  // `listed` reads `c[0]` as an index into `expected`, so the shape {3} asked
-  // for is asserted before the sweep: an order-0 shape gives no `c[0]`, and a
-  // first extent above 3 reads past `expected`.
+  // The shape {3} asked for is asserted before the sweep, so that zeros giving
+  // another shape is reported here; `listed` also asserts each coordinate
+  // before reading `expected` by it.
   const tcapi::shape_t<TenT> length_3 = {3};
   TCAPICT_ASSERT(tcapi::shape(ctx, vector) == length_3);
   TCAPICT_SET_ELEMS(fix, vector, listed);
@@ -1564,10 +1574,9 @@ void test_diag_mat_to_vec_outofplace(tcapi_test_fixture<TenT> &fix) {
 // length M fails the tall input and one of length N the wide one, and one of
 // length floor(sqrt(M N)), which also agrees for a square input, has length 3
 // for both. The wide input has a zero on its diagonal, so that a backend that
-// extracts only the non-zero diagonal elements, as one visiting only the
-// entries a compact storage holds might, does not pass. The single-row input
-// has a diagonal of length 1, so that a backend that drops bonds of extent 1
-// from the result does not pass.
+// extracts only the non-zero diagonal elements does not pass. The single-row
+// input has a diagonal of length 1, so that a backend that drops bonds of
+// extent 1 from the result does not pass.
 
 template <typename TenT>
 void test_diag_mat_to_vec_wide(tcapi_test_fixture<TenT> &fix) {
