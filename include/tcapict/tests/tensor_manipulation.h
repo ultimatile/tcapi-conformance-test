@@ -1285,8 +1285,10 @@ void expect_vector_3(tcapi_test_fixture<TenT> &fix, const TenT &tensor,
 // Element (i, j) of the `cols`-column matrix set_diag_input sets:
 // `diagonal[i]` when i == j, and otherwise the non-zero 0.25 + cols * i + j,
 // which differs for each off-diagonal element and is exact in single precision,
-// so that an extraction that reads an off-diagonal element, or sums a row or a
-// column that holds one, does not pass: every off-diagonal value ends in .25.
+// so that an extraction that reads an off-diagonal element does not pass:
+// every off-diagonal value ends in .25. On the inputs the tests use, no sum of
+// a row or a column that holds an off-diagonal element equals the diagonal
+// element it would stand for either.
 // Callers pass distinct diagonal values that are exact in single precision and
 // end in .5 or are 0, so that neither does a reordered one. A diagonal
 // coordinate is asserted to index `diagonal`.
@@ -1471,9 +1473,9 @@ void test_diag_mat_to_vec(tcapi_test_fixture<TenT> &fix) {
 
 // --- diag: matrix to vector, from a diagonal tensor ---
 
-// Extracts distinct diagonal values, one of them zero, from a diagonal tensor,
-// the result of diag on a first-order input, of which TCAPI V1 says
-// "Implementations may store the result compactly when supported by the
+// Extracts distinct diagonal values, one of them zero and one negative, from a
+// diagonal tensor, the result of diag on a first-order input, of which TCAPI V1
+// says "Implementations may store the result compactly when supported by the
 // underlying TCF." A backend that stores it keeping only the non-zero elements
 // and extracts only the stored entries returns too short a result.
 template <typename TenT>
@@ -1483,23 +1485,34 @@ void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
   // Through TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS a real value v stands
   // for written<TenT>(v), whose imaginary part for a complex TenT is -0.5v, so
   // an extraction that drops or conjugates imaginary parts does not pass.
-  const double expected[3] = {7.5, 0.0, 9.5};
+  const double expected[3] = {7.5, 0.0, -9.5};
   auto on_diagonal = [&](const tcapi::elem_coors_t<TenT> &c) {
     return c[0] == c[1] ? expected[c[0]] : 0.0;
   };
   auto listed = vector_at<TenT>(expected);
-
-  auto vector = tcapi::zeros<TenT>(ctx, {3});
-  // The shape {3} asked for is asserted before the sweep, so that zeros giving
-  // another shape is reported here; `listed` also asserts each coordinate
-  // before reading `expected` by it.
+  // Sets a vector made with zeros of shape {3} to `expected`. The shape is
+  // asserted before the sweep, so that zeros giving another shape is reported
+  // here; `listed` also asserts each coordinate before reading by it.
   const tcapi::shape_t<TenT> length_3 = {3};
-  TCAPICT_ASSERT(tcapi::shape(ctx, vector) == length_3);
-  TCAPICT_SET_ELEMS(fix, vector, listed);
+  auto set_listed = [&](TenT &vector) {
+    TCAPICT_ASSERT(tcapi::shape(ctx, vector) == length_3);
+    TCAPICT_SET_ELEMS(fix, vector, listed);
+  };
+
+  // diag makes the diagonal tensor of the vector, its off-diagonal elements
+  // exactly zero, and does not leave the vector as it was: without this check
+  // a diag that does nothing would pass the extraction below.
+  auto promoted = tcapi::zeros<TenT>(ctx, {3});
+  set_listed(promoted);
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, promoted));
+  TCAPICT_EXPECT_ELEMS(fix, promoted, {3, 3}, on_diagonal, tol_category::exact);
+
+  // The diagonal tensor extracted from is not read before the extraction: a
+  // backend that lays out compact storage only when an element is first read
+  // would otherwise hand the extraction every element.
+  auto vector = tcapi::zeros<TenT>(ctx, {3});
+  set_listed(vector);
   TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
-  // The input is now that diagonal tensor, its off-diagonal elements exactly
-  // zero, not the vector left as it was.
-  TCAPICT_EXPECT_ELEMS(fix, vector, {3, 3}, on_diagonal, tol_category::exact);
   TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
 
   TCAPICT_EXPECT_ELEMS(fix, vector, {3}, listed, tol_category::exact);
