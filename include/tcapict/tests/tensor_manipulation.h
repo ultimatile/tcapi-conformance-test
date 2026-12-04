@@ -1471,9 +1471,11 @@ void test_diag_mat_to_vec(tcapi_test_fixture<TenT> &fix) {
 
 // --- diag: matrix to vector, from a diagonal tensor ---
 
-// Extracts distinct diagonal values from a diagonal tensor, the result of diag
-// on a first-order input, of which TCAPI V1 says "Implementations may store the
-// result compactly when supported by the underlying TCF."
+// Extracts distinct diagonal values, one of them zero, from a diagonal tensor,
+// the result of diag on a first-order input, of which TCAPI V1 says
+// "Implementations may store the result compactly when supported by the
+// underlying TCF." A backend that stores it keeping only the non-zero elements
+// and extracts only the stored entries returns too short a result.
 template <typename TenT>
 void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
@@ -1481,7 +1483,7 @@ void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
   // Through TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS a real value v stands
   // for written<TenT>(v), whose imaginary part for a complex TenT is -0.5v, so
   // an extraction that drops or conjugates imaginary parts does not pass.
-  const double expected[3] = {7.5, -8.5, 9.5};
+  const double expected[3] = {7.5, 0.0, 9.5};
   auto on_diagonal = [&](const tcapi::elem_coors_t<TenT> &c) {
     return c[0] == c[1] ? expected[c[0]] : 0.0;
   };
