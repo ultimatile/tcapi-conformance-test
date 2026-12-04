@@ -1282,7 +1282,7 @@ void expect_vector_3(tcapi_test_fixture<TenT> &fix, const TenT &tensor,
 }
 #endif
 
-// Element (i, j) of a second-order diag input with `cols` columns:
+// Element (i, j) of the `cols`-column matrix diag_input_2d builds:
 // `diagonal[i]` when i == j, and otherwise the non-zero 0.25 + cols * i + j,
 // which differs for each off-diagonal element and is exact in single precision,
 // so that an extraction that sums a row or a column, or reads an off-diagonal
@@ -1295,24 +1295,6 @@ double diag_input_value(const double (&diagonal)[K], std::size_t cols,
 }
 
 #ifdef TCAPICT_HAS_ELEM_SWEEP
-// A 3x3 matrix built with zeros and set_elem holding
-// written_elem<TenT>(diag_input_value(...)): for a complex TenT each element
-// also has the non-zero imaginary part -0.5 times its real part, so an
-// extraction that drops or conjugates imaginary parts does not pass.
-template <typename TenT>
-TenT diag_input_matrix(tcapi_test_fixture<TenT> &fix,
-                       const double (&diagonal)[3]) {
-  auto &ctx = fix.context();
-  auto matrix = tcapi::zeros<TenT>(ctx, {3, 3});
-  for (std::size_t i = 0; i < 3; ++i) {
-    for (std::size_t j = 0; j < 3; ++j) {
-      tcapi::set_elem(ctx, matrix, coors_of<TenT>(i, j),
-                      written_elem<TenT>(diag_input_value(diagonal, 3, i, j)));
-    }
-  }
-  return matrix;
-}
-
 // The shape {rows, cols}, converted to the backend's extent type.
 template <typename TenT>
 tcapi::shape_t<TenT> shape_2d(std::size_t rows, std::size_t cols) {
@@ -1320,10 +1302,31 @@ tcapi::shape_t<TenT> shape_2d(std::size_t rows, std::size_t cols) {
   return {static_cast<extent>(rows), static_cast<extent>(cols)};
 }
 
+// `values[i]` as a function of the first-order coordinate {i}, for
+// TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS. It refers to `values`, which must
+// outlive it.
+template <typename TenT, std::size_t K>
+auto vector_at(const double (&values)[K]) {
+  return [&values](const tcapi::elem_coors_t<TenT> &c) { return values[c[0]]; };
+}
+
+// diag_input_value(diagonal, cols, i, j) as a function of the coordinate
+// {i, j}, for TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS. It refers to
+// `diagonal`, which must outlive it.
+template <typename TenT, std::size_t K>
+auto diag_input_at(const double (&diagonal)[K], std::size_t cols) {
+  return [&diagonal, cols](const tcapi::elem_coors_t<TenT> &c) {
+    return diag_input_value(diagonal, cols, c[0], c[1]);
+  };
+}
+
 // A `rows` x `cols` matrix built with zeros and TCAPICT_SET_ELEMS, holding
 // diag_input_value(diagonal, cols, i, j) at (i, j), whose main diagonal is
-// `diagonal`. The shape is asserted before the sweep, which indexes `diagonal`
-// by a coordinate of the swept shape.
+// `diagonal`. Through TCAPICT_SET_ELEMS each element of a complex TenT also has
+// the non-zero imaginary part -0.5 times its real part, so an extraction that
+// drops or conjugates imaginary parts does not pass. The shape is asserted
+// before the sweep, which indexes `diagonal` by a coordinate of the swept
+// shape.
 template <typename TenT, std::size_t K>
 TenT diag_input_2d(tcapi_test_fixture<TenT> &fix, std::size_t rows,
                    std::size_t cols, const double (&diagonal)[K]) {
@@ -1332,56 +1335,71 @@ TenT diag_input_2d(tcapi_test_fixture<TenT> &fix, std::size_t rows,
   const auto asked = shape_2d<TenT>(rows, cols);
   auto matrix = tcapi::zeros<TenT>(ctx, asked);
   TCAPICT_ASSERT(tcapi::shape(ctx, matrix) == asked);
-  TCAPICT_SET_ELEMS(fix, matrix, [&](const tcapi::elem_coors_t<TenT> &c) {
-    return diag_input_value(diagonal, cols, c[0], c[1]);
-  });
+  TCAPICT_SET_ELEMS(fix, matrix, diag_input_at<TenT>(diagonal, cols));
   return matrix;
 }
 
-// Extracts the diagonal of diag_input_2d(fix, rows, cols, diagonal) in place
-// and expects `diagonal`, of length min(rows, cols).
+// Calls diag on the second-order `matrix` in place and expects it to become
+// the first-order `diagonal`.
+template <typename TenT, std::size_t K>
+void expect_diag_extracted_inplace(tcapi_test_fixture<TenT> &fix, TenT &matrix,
+                                   const double (&diagonal)[K]) {
+  auto &ctx = fix.context();
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix));
+  TCAPICT_EXPECT_ELEMS(fix, matrix, {K}, vector_at<TenT>(diagonal),
+                       tol_category::exact);
+}
+
+// Calls diag on the second-order `matrix` out of place and expects the result
+// to be the first-order `diagonal`, then reads every element of `matrix` back,
+// expecting its shape before the call and `input_at` at each coordinate; see
+// "Out-of-place inputs" in CONTRIBUTING.md. Callers pass a `matrix` whose
+// shape they have asserted, so `input_at` reads only coordinates it expects.
+template <typename TenT, std::size_t K, typename InputAt>
+void expect_diag_extracted_outofplace(tcapi_test_fixture<TenT> &fix,
+                                      const TenT &matrix,
+                                      const double (&diagonal)[K],
+                                      InputAt input_at) {
+  auto &ctx = fix.context();
+  const auto input_shape = tcapi::shape(ctx, matrix);
+  TenT vector;
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix, vector));
+  TCAPICT_EXPECT_ELEMS(fix, vector, {K}, vector_at<TenT>(diagonal),
+                       tol_category::exact);
+  TCAPICT_EXPECT_ELEMS(fix, matrix, input_shape, input_at, tol_category::exact);
+}
+
+// Extracts the diagonal of diag_input_2d(fix, rows, cols, diagonal) in place,
+// expecting `diagonal`.
 template <typename TenT, std::size_t K>
 void check_diag_extract_inplace(tcapi_test_fixture<TenT> &fix, std::size_t rows,
                                 std::size_t cols, const double (&diagonal)[K]) {
-  auto &ctx = fix.context();
   auto matrix = diag_input_2d(fix, rows, cols, diagonal);
-
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix));
-
-  TCAPICT_EXPECT_ELEMS(
-      fix, matrix, {K},
-      [&](const tcapi::elem_coors_t<TenT> &c) { return diagonal[c[0]]; },
-      tol_category::exact);
+  expect_diag_extracted_inplace(fix, matrix, diagonal);
 }
 
-// As check_diag_extract_inplace, through the out-of-place overload, then reads
-// every element of the input back; see "Out-of-place inputs" in
-// CONTRIBUTING.md.
+// Extracts the diagonal of diag_input_2d(fix, rows, cols, diagonal) out of
+// place, expecting `diagonal` and the input unchanged.
 template <typename TenT, std::size_t K>
 void check_diag_extract_outofplace(tcapi_test_fixture<TenT> &fix,
                                    std::size_t rows, std::size_t cols,
                                    const double (&diagonal)[K]) {
-  auto &ctx = fix.context();
-  auto matrix = diag_input_2d(fix, rows, cols, diagonal);
-
-  TenT vector;
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix, vector));
-
-  TCAPICT_EXPECT_ELEMS(
-      fix, vector, {K},
-      [&](const tcapi::elem_coors_t<TenT> &c) { return diagonal[c[0]]; },
-      tol_category::exact);
-  TCAPICT_EXPECT_ELEMS(
-      fix, matrix, shape_2d<TenT>(rows, cols),
-      [&](const tcapi::elem_coors_t<TenT> &c) {
-        return diag_input_value(diagonal, cols, c[0], c[1]);
-      },
-      tol_category::exact);
+  const auto matrix = diag_input_2d(fix, rows, cols, diagonal);
+  expect_diag_extracted_outofplace(fix, matrix, diagonal,
+                                   diag_input_at<TenT>(diagonal, cols));
 }
 
 #ifndef TCAPICT_SKIP_TRANSPOSE
 // The diagonal of the {3, 2} source the transposed diag tests transpose.
 inline constexpr double transposed_source_diagonal[2] = {1.5, -2.5};
+
+// Element (i, j) of the {2, 3} transpose of the {3, 2} source, the source's
+// (j, i), as a function of the coordinate {i, j}.
+template <typename TenT> auto transposed_input_at() {
+  return [](const tcapi::elem_coors_t<TenT> &c) {
+    return diag_input_value(transposed_source_diagonal, 2, c[1], c[0]);
+  };
+}
 
 // The {2, 3} transpose of diag_input_2d(fix, 3, 2, transposed_source_diagonal),
 // asserted to hold the source's (j, i) at (i, j), as TCAPI V1's transpose
@@ -1395,12 +1413,8 @@ TenT transposed_diag_input(tcapi_test_fixture<TenT> &fix) {
   auto &ctx = fix.context();
   auto matrix = diag_input_2d(fix, 3, 2, transposed_source_diagonal);
   TCAPICT_ASSERT_NOTHROW(tcapi::transpose(ctx, matrix, {1, 0}));
-  TCAPICT_EXPECT_ELEMS(
-      fix, matrix, {2, 3},
-      [&](const tcapi::elem_coors_t<TenT> &c) {
-        return diag_input_value(transposed_source_diagonal, 2, c[1], c[0]);
-      },
-      tol_category::exact);
+  TCAPICT_EXPECT_ELEMS(fix, matrix, {2, 3}, transposed_input_at<TenT>(),
+                       tol_category::exact);
   return matrix;
 }
 #endif
@@ -1434,16 +1448,8 @@ void test_diag_vec_to_mat(tcapi_test_fixture<TenT> &fix) {
 template <typename TenT>
 void test_diag_mat_to_vec(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  auto &ctx = fix.context();
   const double expected[3] = {7.5, -8.5, 9.5};
-  auto matrix = diag_input_matrix(fix, expected);
-
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix));
-
-  TCAPICT_EXPECT_ELEMS(
-      fix, matrix, {3},
-      [&](const tcapi::elem_coors_t<TenT> &c) { return expected[c[0]]; },
-      tol_category::exact);
+  check_diag_extract_inplace(fix, 3, 3, expected);
 #else
   (void)fix;
 #endif
@@ -1465,9 +1471,7 @@ void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
   auto on_diagonal = [&](const tcapi::elem_coors_t<TenT> &c) {
     return c[0] == c[1] ? expected[c[0]] : 0.0;
   };
-  auto listed = [&](const tcapi::elem_coors_t<TenT> &c) {
-    return expected[c[0]];
-  };
+  auto listed = vector_at<TenT>(expected);
 
   auto vector = tcapi::zeros<TenT>(ctx, {3});
   // `listed` reads `c[0]` as an index into `expected`, so the shape {3} asked
@@ -1539,26 +1543,8 @@ void test_diag_vec_to_mat_outofplace(tcapi_test_fixture<TenT> &fix) {
 template <typename TenT>
 void test_diag_mat_to_vec_outofplace(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  auto &ctx = fix.context();
   const double expected[3] = {4.5, -5.5, 6.5};
-  auto matrix = diag_input_matrix(fix, expected);
-
-  TenT vector;
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix, vector));
-
-  TCAPICT_EXPECT_ELEMS(
-      fix, vector, {3},
-      [&](const tcapi::elem_coors_t<TenT> &c) { return expected[c[0]]; },
-      tol_category::exact);
-
-  // Input unchanged, every element read back after its shape; see
-  // "Out-of-place inputs" in CONTRIBUTING.md.
-  TCAPICT_EXPECT_ELEMS(
-      fix, matrix, {3, 3},
-      [&](const tcapi::elem_coors_t<TenT> &c) {
-        return diag_input_value(expected, 3, c[0], c[1]);
-      },
-      tol_category::exact);
+  check_diag_extract_outofplace(fix, 3, 3, expected);
 #else
   (void)fix;
 #endif
@@ -1626,17 +1612,8 @@ template <typename TenT>
 void test_diag_mat_to_vec_transposed(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && !defined(TCAPICT_SKIP_TRANSPOSE) &&         \
     defined(TCAPICT_HAS_ELEM_SWEEP)
-  auto &ctx = fix.context();
   auto matrix = transposed_diag_input(fix);
-
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix));
-
-  TCAPICT_EXPECT_ELEMS(
-      fix, matrix, {2},
-      [&](const tcapi::elem_coors_t<TenT> &c) {
-        return transposed_source_diagonal[c[0]];
-      },
-      tol_category::exact);
+  expect_diag_extracted_inplace(fix, matrix, transposed_source_diagonal);
 #else
   (void)fix;
 #endif
@@ -1646,26 +1623,9 @@ template <typename TenT>
 void test_diag_mat_to_vec_transposed_outofplace(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && !defined(TCAPICT_SKIP_TRANSPOSE) &&         \
     defined(TCAPICT_HAS_ELEM_SWEEP)
-  auto &ctx = fix.context();
-  auto matrix = transposed_diag_input(fix);
-
-  TenT vector;
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix, vector));
-
-  TCAPICT_EXPECT_ELEMS(
-      fix, vector, {2},
-      [&](const tcapi::elem_coors_t<TenT> &c) {
-        return transposed_source_diagonal[c[0]];
-      },
-      tol_category::exact);
-  // Input unchanged, every element read back after its shape; see
-  // "Out-of-place inputs" in CONTRIBUTING.md.
-  TCAPICT_EXPECT_ELEMS(
-      fix, matrix, {2, 3},
-      [&](const tcapi::elem_coors_t<TenT> &c) {
-        return diag_input_value(transposed_source_diagonal, 2, c[1], c[0]);
-      },
-      tol_category::exact);
+  const auto matrix = transposed_diag_input(fix);
+  expect_diag_extracted_outofplace(fix, matrix, transposed_source_diagonal,
+                                   transposed_input_at<TenT>());
 #else
   (void)fix;
 #endif
