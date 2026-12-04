@@ -1309,10 +1309,11 @@ tcapi::shape_t<TenT> shape_2d(std::size_t rows, std::size_t cols) {
 
 // `values[i]` as a function of the first-order coordinate {i}, for
 // TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS. It refers to `values`, which must
-// outlive it. The coordinate functions here assert the coordinate's length
-// and range before reading by it, so that a sweep over a shape the backend
-// reports differently from the one asserted fails by exception; they run in
-// the suite's own frames, not in the backend's.
+// outlive it. Before reading an array by a coordinate, the coordinate
+// functions here assert that the coordinate indexes it, so that a sweep over a
+// shape the backend reports differently from the one asserted fails by
+// exception instead of reading out of bounds; they run in the suite's own
+// frames, not in the backend's.
 template <typename TenT, std::size_t K>
 auto vector_at(const double (&values)[K]) {
   return [&values](const tcapi::elem_coors_t<TenT> &c) {
@@ -1477,7 +1478,9 @@ void test_diag_mat_to_vec(tcapi_test_fixture<TenT> &fix) {
 // diagonal tensor, the result of diag on a first-order input, of which TCAPI V1
 // says "Implementations may store the result compactly when supported by the
 // underlying TCF." A backend that stores it keeping only the non-zero elements
-// and extracts only the stored entries returns too short a result.
+// and extracts only the stored entries returns too short a result. The last
+// value, at an odd index, is not zero, so that an extraction that steps over
+// every other stored element does not pass either.
 template <typename TenT>
 void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
@@ -1485,37 +1488,37 @@ void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
   // Through TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS a real value v stands
   // for written<TenT>(v), whose imaginary part for a complex TenT is -0.5v, so
   // an extraction that drops or conjugates imaginary parts does not pass.
-  const double expected[3] = {7.5, 0.0, -9.5};
+  const double expected[4] = {7.5, 0.0, -9.5, 6.5};
   auto on_diagonal = [&](const tcapi::elem_coors_t<TenT> &c) {
     return c[0] == c[1] ? expected[c[0]] : 0.0;
   };
   auto listed = vector_at<TenT>(expected);
-  // Sets a vector made with zeros of shape {3} to `expected`. The shape is
+  // Sets a vector made with zeros of shape {4} to `expected`. The shape is
   // asserted before the sweep, so that zeros giving another shape is reported
   // here; `listed` also asserts each coordinate before reading by it.
-  const tcapi::shape_t<TenT> length_3 = {3};
+  const tcapi::shape_t<TenT> length_4 = {4};
   auto set_listed = [&](TenT &vector) {
-    TCAPICT_ASSERT(tcapi::shape(ctx, vector) == length_3);
+    TCAPICT_ASSERT(tcapi::shape(ctx, vector) == length_4);
     TCAPICT_SET_ELEMS(fix, vector, listed);
   };
 
   // diag makes the diagonal tensor of the vector, its off-diagonal elements
   // exactly zero, and does not leave the vector as it was: without this check
   // a diag that does nothing would pass the extraction below.
-  auto promoted = tcapi::zeros<TenT>(ctx, {3});
+  auto promoted = tcapi::zeros<TenT>(ctx, {4});
   set_listed(promoted);
   TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, promoted));
-  TCAPICT_EXPECT_ELEMS(fix, promoted, {3, 3}, on_diagonal, tol_category::exact);
+  TCAPICT_EXPECT_ELEMS(fix, promoted, {4, 4}, on_diagonal, tol_category::exact);
 
   // The diagonal tensor extracted from is not read before the extraction: a
   // backend that lays out compact storage only when an element is first read
   // would otherwise hand the extraction every element.
-  auto vector = tcapi::zeros<TenT>(ctx, {3});
+  auto vector = tcapi::zeros<TenT>(ctx, {4});
   set_listed(vector);
   TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
   TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
 
-  TCAPICT_EXPECT_ELEMS(fix, vector, {3}, listed, tol_category::exact);
+  TCAPICT_EXPECT_ELEMS(fix, vector, {4}, listed, tol_category::exact);
 #else
   (void)fix;
 #endif
