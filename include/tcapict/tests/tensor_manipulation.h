@@ -1351,8 +1351,11 @@ void set_diag_input(tcapi_test_fixture<TenT> &fix, TenT &matrix,
   auto &ctx = fix.context();
   TCAPICT_ASSERT(K == std::min(rows, cols));
   // The diagonal values diag_input_value's comment asks of its callers:
-  // distinct, and ending in .5 or 0, so none equals an off-diagonal value.
+  // distinct, exact in single precision, and ending in .5 or 0, so none equals
+  // an off-diagonal value.
   for (std::size_t k = 0; k < K; ++k) {
+    TCAPICT_ASSERT(static_cast<double>(static_cast<float>(diagonal[k])) ==
+                   diagonal[k]);
     TCAPICT_ASSERT(diagonal[k] == 0.0 ||
                    std::fmod(std::abs(diagonal[k]), 1.0) == 0.5);
     for (std::size_t l = 0; l < k; ++l) {
@@ -1574,17 +1577,19 @@ void test_diag_mat_to_vec(tcapi_test_fixture<TenT> &fix) {
 // Extracts the diagonal of a diagonal tensor, the result of diag on a
 // first-order input, of which TCAPI V1 says "Implementations may store the
 // result compactly when supported by the underlying TCF", that is, keeping only
-// the diagonal values. Every value of the first diagonal is non-zero, so an
-// extraction that leaves any position of the result unwritten does not pass,
-// wherever that position is; some are negative, so neither does one that drops
-// signs, and their number is odd. The second diagonal holds a zero, so a
-// backend that keeps only the non-zero values and extracts only those returns
-// too short a result.
+// the diagonal values. Every value of the first two diagonals, of lengths 3
+// and 5, is non-zero, so an extraction that leaves a position of the result
+// unwritten at either length does not pass; some are negative, so neither does
+// one that drops signs. The third diagonal holds a zero, so a backend that
+// keeps only the non-zero values and extracts only those returns too short a
+// result.
 template <typename TenT>
 void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  const double all_non_zero[5] = {7.5, -8.5, 9.5, -6.5, 5.5};
-  check_diag_extract_from_diagonal(fix, all_non_zero);
+  const double all_non_zero_3[3] = {7.5, -8.5, 9.5};
+  check_diag_extract_from_diagonal(fix, all_non_zero_3);
+  const double all_non_zero_5[5] = {7.5, -8.5, 9.5, -6.5, 5.5};
+  check_diag_extract_from_diagonal(fix, all_non_zero_5);
   const double with_zero[3] = {7.5, 0.0, -9.5};
   check_diag_extract_from_diagonal(fix, with_zero);
 #else
@@ -1655,22 +1660,24 @@ void test_diag_mat_to_vec_outofplace(tcapi_test_fixture<TenT> &fix) {
 // TCAPI V1's diag takes a second-order input of shape {M, N} to its main
 // diagonal of length min(M, N). Stored row by row, element (i, i) of an
 // {M, N} input sits at offset (N + 1) i; a backend that reads (M + 1) i, which
-// agrees for a square input, reads (0, 3) for i = 1 of the wide {2, 5} input
-// and (3, 0) for i = 1 of the tall {5, 2} one, and does not pass. A result of
-// length M fails the tall input and one of length N the wide one, and one of
-// length floor(sqrt(M N)), which also agrees for a square input, has length 3
-// for both. The wide input has a zero on its diagonal, so that a backend that
-// extracts only the non-zero diagonal elements does not pass. The single-row
-// input has a diagonal of length 1, so that a backend that drops bonds of
-// extent 1 from the result does not pass. The single-column input has a
-// trailing extent of 1, so that a backend that drops it and takes the input
-// for a first-order one, promoting it, does not pass.
+// agrees for a square input, reads (0, 4) for i = 1 of the wide {3, 6} input
+// and (2, 1) for i = 1 of the tall {6, 3} one, and does not pass. One that adds
+// the column difference N - M to (M + 1) i only once, which is right for
+// i = 1, reads (1, 5) and (3, 2) for i = 2, so each diagonal has three
+// elements. A result of length M fails the tall input and one of length N the
+// wide one, and one of length floor(sqrt(M N)), which also agrees for a square
+// input, has length 4 for both. The wide input has a zero on its diagonal, so
+// that a backend that extracts only the non-zero diagonal elements does not
+// pass. The single-row input has a diagonal of length 1, so that a backend that
+// drops bonds of extent 1 from the result does not pass. The single-column
+// input has a trailing extent of 1, so that a backend that drops it and takes
+// the input for a first-order one, promoting it, does not pass.
 
 template <typename TenT>
 void test_diag_mat_to_vec_wide(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  const double diagonal[2] = {7.5, 0.0};
-  check_diag_extract_inplace(fix, 2, 5, diagonal);
+  const double diagonal[3] = {7.5, 0.0, -8.5};
+  check_diag_extract_inplace(fix, 3, 6, diagonal);
 #else
   (void)fix;
 #endif
@@ -1679,8 +1686,8 @@ void test_diag_mat_to_vec_wide(tcapi_test_fixture<TenT> &fix) {
 template <typename TenT>
 void test_diag_mat_to_vec_tall(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  const double diagonal[2] = {4.5, -5.5};
-  check_diag_extract_inplace(fix, 5, 2, diagonal);
+  const double diagonal[3] = {4.5, -5.5, 6.5};
+  check_diag_extract_inplace(fix, 6, 3, diagonal);
 #else
   (void)fix;
 #endif
@@ -1689,8 +1696,8 @@ void test_diag_mat_to_vec_tall(tcapi_test_fixture<TenT> &fix) {
 template <typename TenT>
 void test_diag_mat_to_vec_wide_outofplace(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  const double diagonal[2] = {7.5, 0.0};
-  check_diag_extract_outofplace(fix, 2, 5, diagonal);
+  const double diagonal[3] = {7.5, 0.0, -8.5};
+  check_diag_extract_outofplace(fix, 3, 6, diagonal);
 #else
   (void)fix;
 #endif
@@ -1699,8 +1706,8 @@ void test_diag_mat_to_vec_wide_outofplace(tcapi_test_fixture<TenT> &fix) {
 template <typename TenT>
 void test_diag_mat_to_vec_tall_outofplace(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  const double diagonal[2] = {4.5, -5.5};
-  check_diag_extract_outofplace(fix, 5, 2, diagonal);
+  const double diagonal[3] = {4.5, -5.5, 6.5};
+  check_diag_extract_outofplace(fix, 6, 3, diagonal);
 #else
   (void)fix;
 #endif
@@ -1754,18 +1761,19 @@ void test_diag_mat_to_vec_single_column_outofplace(
 // elements, not by storage representation. When the transpose keeps the
 // source's storage, a backend that reads (i, i) of an {M, N} input at storage
 // offset (N + 1) i, right for one stored row by row, does not pass: the
-// {2, 3} transpose of a {3, 2} matrix holds it at 3i, not 4i, and the {3, 2}
-// transpose of a {2, 3} matrix at 4i, not 3i. A backend that reads (M + 1) i,
-// which the non-square tests reject, passes the first on such storage, and one
-// that reads (min(N, source column count) + 1) i passes the first and fails
-// the second.
+// {3, 4} transpose of a {4, 3} matrix holds it at 4i, not 5i, and the {4, 3}
+// transpose of a {3, 4} matrix at 5i, not 4i. Each diagonal has three
+// elements, so a stride wrong only from its second step is read too. A backend
+// that reads (M + 1) i, which the non-square tests reject, passes the first on
+// such storage, and one that reads (min(N, source column count) + 1) i passes
+// the first and fails the second.
 
 template <typename TenT>
 void test_diag_mat_to_vec_transposed(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && !defined(TCAPICT_SKIP_TRANSPOSE) &&         \
     defined(TCAPICT_HAS_ELEM_SWEEP)
-  const double diagonal[2] = {1.5, -2.5};
-  check_diag_extract_transposed_inplace(fix, 3, 2, diagonal);
+  const double diagonal[3] = {1.5, -2.5, 3.5};
+  check_diag_extract_transposed_inplace(fix, 4, 3, diagonal);
 #else
   (void)fix;
 #endif
@@ -1775,8 +1783,8 @@ template <typename TenT>
 void test_diag_mat_to_vec_transposed_outofplace(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && !defined(TCAPICT_SKIP_TRANSPOSE) &&         \
     defined(TCAPICT_HAS_ELEM_SWEEP)
-  const double diagonal[2] = {1.5, -2.5};
-  check_diag_extract_transposed_outofplace(fix, 3, 2, diagonal);
+  const double diagonal[3] = {1.5, -2.5, 3.5};
+  check_diag_extract_transposed_outofplace(fix, 4, 3, diagonal);
 #else
   (void)fix;
 #endif
@@ -1786,8 +1794,8 @@ template <typename TenT>
 void test_diag_mat_to_vec_transposed_tall(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && !defined(TCAPICT_SKIP_TRANSPOSE) &&         \
     defined(TCAPICT_HAS_ELEM_SWEEP)
-  const double diagonal[2] = {3.5, -4.5};
-  check_diag_extract_transposed_inplace(fix, 2, 3, diagonal);
+  const double diagonal[3] = {3.5, -4.5, 5.5};
+  check_diag_extract_transposed_inplace(fix, 3, 4, diagonal);
 #else
   (void)fix;
 #endif
@@ -1798,8 +1806,8 @@ void test_diag_mat_to_vec_transposed_tall_outofplace(
     tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && !defined(TCAPICT_SKIP_TRANSPOSE) &&         \
     defined(TCAPICT_HAS_ELEM_SWEEP)
-  const double diagonal[2] = {3.5, -4.5};
-  check_diag_extract_transposed_outofplace(fix, 2, 3, diagonal);
+  const double diagonal[3] = {3.5, -4.5, 5.5};
+  check_diag_extract_transposed_outofplace(fix, 3, 4, diagonal);
 #else
   (void)fix;
 #endif
