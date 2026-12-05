@@ -1422,6 +1422,58 @@ void check_diag_extract_outofplace(tcapi_test_fixture<TenT> &fix,
                                    diag_input_at<TenT>(diagonal, cols));
 }
 
+// Promotes a vector holding `expected` to its diagonal tensor with diag and
+// extracts the diagonal back, expecting `expected`: once from the diagonal
+// tensor after reading it back, which also asserts the promotion and covers a
+// backend whose reads lay out compact storage while its diag keeps reading the
+// compact form, and once each in place and out of place from a diagonal tensor
+// nothing has read, so that such a layout on read does not hand the extraction
+// every element. The out-of-place input is read back afterwards; see
+// "Out-of-place inputs" in CONTRIBUTING.md. Through TCAPICT_SET_ELEMS and
+// TCAPICT_EXPECT_ELEMS a real value v stands for written<TenT>(v), whose
+// imaginary part for a complex TenT is -0.5v, so an extraction that drops or
+// conjugates imaginary parts does not pass.
+template <typename TenT, std::size_t K>
+void check_diag_extract_from_diagonal(tcapi_test_fixture<TenT> &fix,
+                                      const double (&expected)[K]) {
+  auto &ctx = fix.context();
+  auto on_diagonal = [&](const tcapi::elem_coors_t<TenT> &c) {
+    TCAPICT_ASSERT(c.size() == 2 && static_cast<std::size_t>(c[0]) < K);
+    return c[0] == c[1] ? expected[c[0]] : 0.0;
+  };
+  auto listed = vector_at<TenT>(expected);
+  const tcapi::shape_t<TenT> length = {K};
+  // Sets a vector made with zeros of shape {K} to `expected`; the shape is
+  // asserted before the sweep, so that zeros giving another shape is reported
+  // here.
+  auto set_listed = [&](TenT &vector) {
+    TCAPICT_ASSERT(tcapi::shape(ctx, vector) == length);
+    TCAPICT_SET_ELEMS(fix, vector, listed);
+  };
+
+  // Without the promotion check a diag that does nothing would pass.
+  auto promoted = tcapi::zeros<TenT>(ctx, length);
+  set_listed(promoted);
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, promoted));
+  TCAPICT_EXPECT_ELEMS(fix, promoted, {K, K}, on_diagonal, tol_category::exact);
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, promoted));
+  TCAPICT_EXPECT_ELEMS(fix, promoted, {K}, listed, tol_category::exact);
+
+  auto vector = tcapi::zeros<TenT>(ctx, length);
+  set_listed(vector);
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
+  TCAPICT_EXPECT_ELEMS(fix, vector, {K}, listed, tol_category::exact);
+
+  auto source = tcapi::zeros<TenT>(ctx, length);
+  set_listed(source);
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, source));
+  TenT extracted;
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, source, extracted));
+  TCAPICT_EXPECT_ELEMS(fix, extracted, {K}, listed, tol_category::exact);
+  TCAPICT_EXPECT_ELEMS(fix, source, {K, K}, on_diagonal, tol_category::exact);
+}
+
 #ifndef TCAPICT_SKIP_TRANSPOSE
 // Element (i, j) of the transpose of the `src_cols`-column matrix
 // set_diag_input sets with `diagonal`, that matrix's (j, i), as a function of
@@ -1519,69 +1571,22 @@ void test_diag_mat_to_vec(tcapi_test_fixture<TenT> &fix) {
 
 // --- diag: matrix to vector, from a diagonal tensor ---
 
-// Extracts distinct diagonal values, one of them zero and two negative, from
-// a diagonal tensor, the result of diag on a first-order input, of which TCAPI
-// V1 says "Implementations may store the result compactly when supported by the
-// underlying TCF." A backend that stores it keeping only the non-zero elements
-// and extracts only the stored entries returns too short a result. The values
-// at indices 1 and 3 are not zero, so that an extraction that steps over every
-// other element, or one that skips index 1, does not pass, and neither is the
-// last of the odd number of values, so that one that handles elements in pairs
-// and leaves the last unwritten does not pass either. The diagonal tensor is
-// extracted from through both overloads.
+// Extracts the diagonal of a diagonal tensor, the result of diag on a
+// first-order input, of which TCAPI V1 says "Implementations may store the
+// result compactly when supported by the underlying TCF", that is, keeping only
+// the diagonal values. Every value of the first diagonal is non-zero, so an
+// extraction that leaves any position of the result unwritten does not pass,
+// wherever that position is; some are negative, so neither does one that drops
+// signs, and their number is odd. The second diagonal holds a zero, so a
+// backend that keeps only the non-zero values and extracts only those returns
+// too short a result.
 template <typename TenT>
 void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  auto &ctx = fix.context();
-  // Through TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS a real value v stands
-  // for written<TenT>(v), whose imaginary part for a complex TenT is -0.5v, so
-  // an extraction that drops or conjugates imaginary parts does not pass.
-  const double expected[5] = {7.5, -8.5, 0.0, 6.5, -4.5};
-  auto on_diagonal = [&](const tcapi::elem_coors_t<TenT> &c) {
-    return c[0] == c[1] ? expected[c[0]] : 0.0;
-  };
-  auto listed = vector_at<TenT>(expected);
-  // Sets a vector made with zeros of shape {5} to `expected`. The shape is
-  // asserted before the sweep, so that zeros giving another shape is reported
-  // here; `listed` also asserts each coordinate before reading by it.
-  const tcapi::shape_t<TenT> length_5 = {5};
-  auto set_listed = [&](TenT &vector) {
-    TCAPICT_ASSERT(tcapi::shape(ctx, vector) == length_5);
-    TCAPICT_SET_ELEMS(fix, vector, listed);
-  };
-
-  // diag makes the diagonal tensor of the vector, its off-diagonal elements
-  // exactly zero, and does not leave the vector as it was: without this check
-  // a diag that does nothing would pass the extraction below.
-  auto promoted = tcapi::zeros<TenT>(ctx, {5});
-  set_listed(promoted);
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, promoted));
-  TCAPICT_EXPECT_ELEMS(fix, promoted, {5, 5}, on_diagonal, tol_category::exact);
-  // Extracting from it after that read-back covers a backend whose reads lay
-  // out the storage while its diag keeps reading the compact form.
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, promoted));
-  TCAPICT_EXPECT_ELEMS(fix, promoted, {5}, listed, tol_category::exact);
-
-  // The diagonal tensor extracted from is not read before the extraction: a
-  // backend that lays out compact storage only when an element is first read
-  // would otherwise hand the extraction every element.
-  auto vector = tcapi::zeros<TenT>(ctx, {5});
-  set_listed(vector);
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
-
-  TCAPICT_EXPECT_ELEMS(fix, vector, {5}, listed, tol_category::exact);
-
-  // The same out of place, from a diagonal tensor not read before the
-  // extraction either, which is read back afterwards; see "Out-of-place
-  // inputs" in CONTRIBUTING.md.
-  auto source = tcapi::zeros<TenT>(ctx, {5});
-  set_listed(source);
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, source));
-  TenT extracted;
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, source, extracted));
-  TCAPICT_EXPECT_ELEMS(fix, extracted, {5}, listed, tol_category::exact);
-  TCAPICT_EXPECT_ELEMS(fix, source, {5, 5}, on_diagonal, tol_category::exact);
+  const double all_non_zero[5] = {7.5, -8.5, 9.5, -6.5, 5.5};
+  check_diag_extract_from_diagonal(fix, all_non_zero);
+  const double with_zero[3] = {7.5, 0.0, -9.5};
+  check_diag_extract_from_diagonal(fix, with_zero);
 #else
   (void)fix;
 #endif
