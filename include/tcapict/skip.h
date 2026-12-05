@@ -70,7 +70,7 @@
 //
 // The tests that check a diagonal tensor through TCAPICT_EXPECT_DIAGONAL in
 // include/tcapict/diagonal.h, test_eye and the diag, svd, trunc_svd, eig and
-// eigh tests apart from the fourteen matrix-to-vector diag tests, which do not
+// eigh tests apart from the sixteen matrix-to-vector diag tests, which do not
 // call it, reach order, shape, size and get_elem through it, and defining any
 // of TCAPICT_SKIP_ORDER, TCAPICT_SKIP_SHAPE, TCAPICT_SKIP_SIZE or
 // TCAPICT_SKIP_GET_ELEM skips them too. TCAPICT_HAS_DIAGONAL_CHECK, defined
@@ -80,8 +80,10 @@
 // test_diag_mat_to_vec_from_diagonal, test_diag_mat_to_vec_wide,
 // test_diag_mat_to_vec_tall, test_diag_mat_to_vec_wide_outofplace,
 // test_diag_mat_to_vec_tall_outofplace, test_diag_mat_to_vec_single_row,
-// test_diag_mat_to_vec_single_row_outofplace, test_diag_mat_to_vec_transposed,
-// test_diag_mat_to_vec_transposed_outofplace,
+// test_diag_mat_to_vec_single_row_outofplace,
+// test_diag_mat_to_vec_single_column,
+// test_diag_mat_to_vec_single_column_outofplace,
+// test_diag_mat_to_vec_transposed, test_diag_mat_to_vec_transposed_outofplace,
 // test_diag_mat_to_vec_transposed_tall and
 // test_diag_mat_to_vec_transposed_tall_outofplace build their input with zeros
 // and set_elem and check their result through TCAPICT_EXPECT_ELEMS, so they are
