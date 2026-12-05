@@ -1350,6 +1350,15 @@ void set_diag_input(tcapi_test_fixture<TenT> &fix, TenT &matrix,
                     const double (&diagonal)[K]) {
   auto &ctx = fix.context();
   TCAPICT_ASSERT(K == std::min(rows, cols));
+  // The diagonal values diag_input_value's comment asks of its callers:
+  // distinct, and ending in .5 or 0, so none equals an off-diagonal value.
+  for (std::size_t k = 0; k < K; ++k) {
+    TCAPICT_ASSERT(diagonal[k] == 0.0 ||
+                   std::fmod(std::abs(diagonal[k]), 1.0) == 0.5);
+    for (std::size_t l = 0; l < k; ++l) {
+      TCAPICT_ASSERT(diagonal[l] != diagonal[k]);
+    }
+  }
   TCAPICT_ASSERT(tcapi::shape(ctx, matrix) == shape_2d<TenT>(rows, cols));
   for (std::size_t i = 0; i < rows; ++i) {
     for (std::size_t j = 0; j < cols; ++j) {
@@ -1548,6 +1557,10 @@ void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
   set_listed(promoted);
   TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, promoted));
   TCAPICT_EXPECT_ELEMS(fix, promoted, {5, 5}, on_diagonal, tol_category::exact);
+  // Extracting from it after that read-back covers a backend whose reads lay
+  // out the storage while its diag keeps reading the compact form.
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, promoted));
+  TCAPICT_EXPECT_ELEMS(fix, promoted, {5}, listed, tol_category::exact);
 
   // The diagonal tensor extracted from is not read before the extraction: a
   // backend that lays out compact storage only when an element is first read
