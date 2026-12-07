@@ -1282,33 +1282,259 @@ void expect_vector_3(tcapi_test_fixture<TenT> &fix, const TenT &tensor,
 }
 #endif
 
-// Returns `diagonal[i]` when i == j, and otherwise the distinct non-zero
-// 0.25 + 3i + j, exact in single precision, so that an extraction that sums a
-// row or a column does not pass. Callers pass distinct diagonal values that are
-// exact in single precision too, so that neither does a reordered one.
-inline double diag_input_value(const double (&diagonal)[3], std::size_t i,
-                               std::size_t j) {
-  return i == j ? diagonal[i] : 0.25 + static_cast<double>(3 * i + j);
+// Element (i, j) of the `cols`-column matrix set_diag_input sets:
+// `diagonal[i]` when i == j, and otherwise the non-zero 0.25 + cols * i + j,
+// which differs for each off-diagonal element and is exact in single precision,
+// so that an extraction that reads an off-diagonal element does not pass:
+// every off-diagonal value ends in .25. On the inputs the tests use, no sum of
+// a row or a column that holds an off-diagonal element equals the diagonal
+// element it would stand for either.
+// Callers pass distinct diagonal values that are exact in single precision and
+// end in .5 or are 0, so that neither does a reordered one. A diagonal
+// coordinate is asserted to index `diagonal`.
+template <std::size_t K>
+double diag_input_value(const double (&diagonal)[K], std::size_t cols,
+                        std::size_t i, std::size_t j) {
+  TCAPICT_ASSERT(i != j || i < K);
+  return i == j ? diagonal[i] : 0.25 + static_cast<double>(cols * i + j);
 }
 
 #ifdef TCAPICT_HAS_ELEM_SWEEP
-// A 3x3 matrix built with zeros and set_elem holding
-// written_elem<TenT>(diag_input_value(...)): for a complex TenT each element
-// also has the non-zero imaginary part -0.5 times its real part, so an
-// extraction that drops or conjugates imaginary parts does not pass.
+// The shape {rows, cols}, converted to the backend's extent type.
 template <typename TenT>
-TenT diag_input_matrix(tcapi_test_fixture<TenT> &fix,
-                       const double (&diagonal)[3]) {
+tcapi::shape_t<TenT> shape_2d(std::size_t rows, std::size_t cols) {
+  using extent = typename tcapi::shape_t<TenT>::value_type;
+  return {static_cast<extent>(rows), static_cast<extent>(cols)};
+}
+
+// `values[i]` as a function of the first-order coordinate {i}, for
+// TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS. It refers to `values`, which must
+// outlive it. Before reading an array by a coordinate, the coordinate
+// functions here assert that the coordinate indexes it, so that a sweep over a
+// shape the backend reports differently from the one asserted fails by
+// exception instead of reading out of bounds; they run in the suite's own
+// frames, not in the backend's.
+template <typename TenT, std::size_t K>
+auto vector_at(const double (&values)[K]) {
+  return [&values](const tcapi::elem_coors_t<TenT> &c) {
+    TCAPICT_ASSERT(c.size() == 1 && static_cast<std::size_t>(c[0]) < K);
+    return values[c[0]];
+  };
+}
+
+// diag_input_value(diagonal, cols, i, j) as a function of the coordinate
+// {i, j}, for TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS. It refers to
+// `diagonal`, which must outlive it.
+template <typename TenT, std::size_t K>
+auto diag_input_at(const double (&diagonal)[K], std::size_t cols) {
+  return [&diagonal, cols](const tcapi::elem_coors_t<TenT> &c) {
+    TCAPICT_ASSERT(c.size() == 2);
+    return diag_input_value(diagonal, cols, c[0], c[1]);
+  };
+}
+
+// Sets `matrix`, which the caller makes with zeros of shape {rows, cols}, to
+// hold diag_input_value(diagonal, cols, i, j) at (i, j), so that its main
+// diagonal is `diagonal`. Each element is written as written_elem writes it,
+// as TCAPICT_SET_ELEMS does, so each non-zero element of a complex TenT also
+// has the non-zero imaginary part -0.5 times its real part, and an extraction
+// that drops or conjugates imaginary parts does not pass. The shape is
+// asserted, and the loop then visits the coordinates of that asserted shape,
+// not of a shape queried again, so that set_elem receives only coordinates of
+// the tensor zeros was asked for. It fills `matrix` in place instead of
+// returning a TenT, since returning a named TenT needs a C++ copy or move
+// constructor, which TCAPI V1 does not require TenT to have.
+template <typename TenT, std::size_t K>
+void set_diag_input(tcapi_test_fixture<TenT> &fix, TenT &matrix,
+                    std::size_t rows, std::size_t cols,
+                    const double (&diagonal)[K]) {
   auto &ctx = fix.context();
-  auto matrix = tcapi::zeros<TenT>(ctx, {3, 3});
-  for (std::size_t i = 0; i < 3; ++i) {
-    for (std::size_t j = 0; j < 3; ++j) {
-      tcapi::set_elem(ctx, matrix, coors_of<TenT>(i, j),
-                      written_elem<TenT>(diag_input_value(diagonal, i, j)));
+  TCAPICT_ASSERT(K == std::min(rows, cols));
+  // The diagonal values diag_input_value's comment asks of its callers:
+  // distinct, exact in single precision, and ending in .5 or 0, so none equals
+  // an off-diagonal value.
+  for (std::size_t k = 0; k < K; ++k) {
+    TCAPICT_ASSERT(static_cast<double>(static_cast<float>(diagonal[k])) ==
+                   diagonal[k]);
+    TCAPICT_ASSERT(diagonal[k] == 0.0 ||
+                   std::fmod(std::abs(diagonal[k]), 1.0) == 0.5);
+    for (std::size_t l = 0; l < k; ++l) {
+      TCAPICT_ASSERT(diagonal[l] != diagonal[k]);
     }
   }
-  return matrix;
+  TCAPICT_ASSERT(tcapi::shape(ctx, matrix) == shape_2d<TenT>(rows, cols));
+  for (std::size_t i = 0; i < rows; ++i) {
+    for (std::size_t j = 0; j < cols; ++j) {
+      tcapi::set_elem(
+          ctx, matrix, coors_of<TenT>(i, j),
+          written_elem<TenT>(diag_input_value(diagonal, cols, i, j)));
+    }
+  }
 }
+
+// Calls diag on the second-order `matrix` in place and expects it to become
+// the first-order `diagonal`.
+template <typename TenT, std::size_t K>
+void expect_diag_extracted_inplace(tcapi_test_fixture<TenT> &fix, TenT &matrix,
+                                   const double (&diagonal)[K]) {
+  auto &ctx = fix.context();
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix));
+  TCAPICT_EXPECT_ELEMS(fix, matrix, {K}, vector_at<TenT>(diagonal),
+                       tol_category::exact);
+}
+
+// Calls diag on the second-order `matrix` out of place and expects the result
+// to be the first-order `diagonal`, then reads every element of `matrix` back,
+// expecting `input_shape` and `input_at` at each coordinate; see "Out-of-place
+// inputs" in CONTRIBUTING.md. This function reads nothing of `matrix` before
+// the call.
+template <typename TenT, std::size_t K, typename InputAt>
+void expect_diag_extracted_outofplace(tcapi_test_fixture<TenT> &fix,
+                                      const TenT &matrix,
+                                      const double (&diagonal)[K],
+                                      const tcapi::shape_t<TenT> &input_shape,
+                                      InputAt input_at) {
+  auto &ctx = fix.context();
+  TenT vector;
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix, vector));
+  TCAPICT_EXPECT_ELEMS(fix, vector, {K}, vector_at<TenT>(diagonal),
+                       tol_category::exact);
+  TCAPICT_EXPECT_ELEMS(fix, matrix, input_shape, input_at, tol_category::exact);
+}
+
+// Extracts the diagonal of the {rows, cols} matrix set_diag_input sets in
+// place, expecting `diagonal`.
+template <typename TenT, std::size_t K>
+void check_diag_extract_inplace(tcapi_test_fixture<TenT> &fix, std::size_t rows,
+                                std::size_t cols, const double (&diagonal)[K]) {
+  auto matrix = tcapi::zeros<TenT>(fix.context(), shape_2d<TenT>(rows, cols));
+  set_diag_input(fix, matrix, rows, cols, diagonal);
+  expect_diag_extracted_inplace(fix, matrix, diagonal);
+}
+
+// Extracts the diagonal of the {rows, cols} matrix set_diag_input sets out of
+// place, expecting `diagonal` and the input unchanged.
+template <typename TenT, std::size_t K>
+void check_diag_extract_outofplace(tcapi_test_fixture<TenT> &fix,
+                                   std::size_t rows, std::size_t cols,
+                                   const double (&diagonal)[K]) {
+  auto matrix = tcapi::zeros<TenT>(fix.context(), shape_2d<TenT>(rows, cols));
+  set_diag_input(fix, matrix, rows, cols, diagonal);
+  expect_diag_extracted_outofplace(fix, matrix, diagonal,
+                                   shape_2d<TenT>(rows, cols),
+                                   diag_input_at<TenT>(diagonal, cols));
+}
+
+// Promotes a vector holding `expected` to its diagonal tensor with diag and
+// extracts the diagonal back, expecting `expected`: once from the diagonal
+// tensor after reading it back, which also asserts the promotion and covers a
+// backend whose reads lay out compact storage while its diag keeps reading the
+// compact form, and once each in place and out of place from a diagonal tensor
+// nothing has read, so that such a layout on read does not hand the extraction
+// every element. The out-of-place input is read back afterwards; see
+// "Out-of-place inputs" in CONTRIBUTING.md. Through TCAPICT_SET_ELEMS and
+// TCAPICT_EXPECT_ELEMS a real value v stands for written<TenT>(v), whose
+// imaginary part for a complex TenT is -0.5v, so an extraction that drops or
+// conjugates imaginary parts does not pass.
+template <typename TenT, std::size_t K>
+void check_diag_extract_from_diagonal(tcapi_test_fixture<TenT> &fix,
+                                      const double (&expected)[K]) {
+  auto &ctx = fix.context();
+  auto on_diagonal = [&](const tcapi::elem_coors_t<TenT> &c) {
+    TCAPICT_ASSERT(c.size() == 2 && static_cast<std::size_t>(c[0]) < K);
+    return c[0] == c[1] ? expected[c[0]] : 0.0;
+  };
+  auto listed = vector_at<TenT>(expected);
+  const tcapi::shape_t<TenT> length = {K};
+  // Sets a vector made with zeros of shape {K} to `expected`; the shape is
+  // asserted before the sweep, so that zeros giving another shape is reported
+  // here.
+  auto set_listed = [&](TenT &vector) {
+    TCAPICT_ASSERT(tcapi::shape(ctx, vector) == length);
+    TCAPICT_SET_ELEMS(fix, vector, listed);
+  };
+
+  // Without the promotion check a diag that does nothing would pass.
+  auto promoted = tcapi::zeros<TenT>(ctx, length);
+  set_listed(promoted);
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, promoted));
+  TCAPICT_EXPECT_ELEMS(fix, promoted, {K, K}, on_diagonal, tol_category::exact);
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, promoted));
+  TCAPICT_EXPECT_ELEMS(fix, promoted, {K}, listed, tol_category::exact);
+
+  auto vector = tcapi::zeros<TenT>(ctx, length);
+  set_listed(vector);
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
+  TCAPICT_EXPECT_ELEMS(fix, vector, {K}, listed, tol_category::exact);
+
+  auto source = tcapi::zeros<TenT>(ctx, length);
+  set_listed(source);
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, source));
+  TenT extracted;
+  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, source, extracted));
+  TCAPICT_EXPECT_ELEMS(fix, extracted, {K}, listed, tol_category::exact);
+  TCAPICT_EXPECT_ELEMS(fix, source, {K, K}, on_diagonal, tol_category::exact);
+}
+
+#ifndef TCAPICT_SKIP_TRANSPOSE
+// Element (i, j) of the transpose of the `src_cols`-column matrix
+// set_diag_input sets with `diagonal`, that matrix's (j, i), as a function of
+// the coordinate {i, j}. It refers to `diagonal`, which must outlive it.
+template <typename TenT, std::size_t K>
+auto transposed_input_at(const double (&diagonal)[K], std::size_t src_cols) {
+  return [&diagonal, src_cols](const tcapi::elem_coors_t<TenT> &c) {
+    TCAPICT_ASSERT(c.size() == 2);
+    return diag_input_value(diagonal, src_cols, c[1], c[0]);
+  };
+}
+
+// Sets `matrix`, which the caller makes with zeros of shape
+// {src_rows, src_cols}, as set_diag_input does, then transposes it in place to
+// {src_cols, src_rows}. TCAPI V1's transpose states "Element values are
+// preserved; only their coordinates are permuted", so it holds the source's
+// (j, i) at (i, j), and its main diagonal is `diagonal`. A backend that keeps
+// the source's storage and records the permutation leaves (i, i) at storage
+// offset (src_cols + 1) i, not at (src_rows + 1) i, where a matrix of the
+// transposed shape stored row by row holds it. The transpose is not read back
+// before diag: a backend that lays out the permuted storage only when an
+// element is first read would then hand diag storage in logical order.
+template <typename TenT, std::size_t K>
+void set_transposed_diag_input(tcapi_test_fixture<TenT> &fix, TenT &matrix,
+                               std::size_t src_rows, std::size_t src_cols,
+                               const double (&diagonal)[K]) {
+  set_diag_input(fix, matrix, src_rows, src_cols, diagonal);
+  TCAPICT_ASSERT_NOTHROW(tcapi::transpose(fix.context(), matrix, {1, 0}));
+}
+
+// Extracts the diagonal of the matrix set_transposed_diag_input sets from a
+// {src_rows, src_cols} source in place, expecting `diagonal`.
+template <typename TenT, std::size_t K>
+void check_diag_extract_transposed_inplace(tcapi_test_fixture<TenT> &fix,
+                                           std::size_t src_rows,
+                                           std::size_t src_cols,
+                                           const double (&diagonal)[K]) {
+  auto matrix =
+      tcapi::zeros<TenT>(fix.context(), shape_2d<TenT>(src_rows, src_cols));
+  set_transposed_diag_input(fix, matrix, src_rows, src_cols, diagonal);
+  expect_diag_extracted_inplace(fix, matrix, diagonal);
+}
+
+// As check_diag_extract_transposed_inplace, out of place, expecting the input
+// unchanged as well.
+template <typename TenT, std::size_t K>
+void check_diag_extract_transposed_outofplace(tcapi_test_fixture<TenT> &fix,
+                                              std::size_t src_rows,
+                                              std::size_t src_cols,
+                                              const double (&diagonal)[K]) {
+  auto matrix =
+      tcapi::zeros<TenT>(fix.context(), shape_2d<TenT>(src_rows, src_cols));
+  set_transposed_diag_input(fix, matrix, src_rows, src_cols, diagonal);
+  expect_diag_extracted_outofplace(
+      fix, matrix, diagonal, shape_2d<TenT>(src_cols, src_rows),
+      transposed_input_at<TenT>(diagonal, src_cols));
+}
+#endif
 #endif
 
 #endif
@@ -1339,16 +1565,8 @@ void test_diag_vec_to_mat(tcapi_test_fixture<TenT> &fix) {
 template <typename TenT>
 void test_diag_mat_to_vec(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  auto &ctx = fix.context();
   const double expected[3] = {7.5, -8.5, 9.5};
-  auto matrix = diag_input_matrix(fix, expected);
-
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix));
-
-  TCAPICT_EXPECT_ELEMS(
-      fix, matrix, {3},
-      [&](const tcapi::elem_coors_t<TenT> &c) { return expected[c[0]]; },
-      tol_category::exact);
+  check_diag_extract_inplace(fix, 3, 3, expected);
 #else
   (void)fix;
 #endif
@@ -1356,38 +1574,24 @@ void test_diag_mat_to_vec(tcapi_test_fixture<TenT> &fix) {
 
 // --- diag: matrix to vector, from a diagonal tensor ---
 
-// Extracts distinct diagonal values from a diagonal tensor, the result of diag
-// on a first-order input, of which TCAPI V1 says "Implementations may store the
-// result compactly when supported by the underlying TCF."
+// Extracts the diagonal of a diagonal tensor, the result of diag on a
+// first-order input, of which TCAPI V1 says "Implementations may store the
+// result compactly when supported by the underlying TCF", that is, keeping only
+// the diagonal values. Every value of the first two diagonals, of lengths 3
+// and 5, is non-zero, so an extraction that leaves a position of the result
+// unwritten at either length does not pass; some are negative, so neither does
+// one that drops signs. The third diagonal holds a zero, so a backend that
+// keeps only the non-zero values and extracts only those returns too short a
+// result.
 template <typename TenT>
 void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  auto &ctx = fix.context();
-  // Through TCAPICT_SET_ELEMS and TCAPICT_EXPECT_ELEMS a real value v stands
-  // for written<TenT>(v), whose imaginary part for a complex TenT is -0.5v, so
-  // an extraction that drops or conjugates imaginary parts does not pass.
-  const double expected[3] = {7.5, -8.5, 9.5};
-  auto on_diagonal = [&](const tcapi::elem_coors_t<TenT> &c) {
-    return c[0] == c[1] ? expected[c[0]] : 0.0;
-  };
-  auto listed = [&](const tcapi::elem_coors_t<TenT> &c) {
-    return expected[c[0]];
-  };
-
-  auto vector = tcapi::zeros<TenT>(ctx, {3});
-  // `listed` reads `c[0]` as an index into `expected`, so the shape {3} asked
-  // for is asserted before the sweep: an order-0 shape gives no `c[0]`, and a
-  // first extent above 3 reads past `expected`.
-  const tcapi::shape_t<TenT> length_3 = {3};
-  TCAPICT_ASSERT(tcapi::shape(ctx, vector) == length_3);
-  TCAPICT_SET_ELEMS(fix, vector, listed);
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
-  // The input is now that diagonal tensor, its off-diagonal elements exactly
-  // zero, not the vector left as it was.
-  TCAPICT_EXPECT_ELEMS(fix, vector, {3, 3}, on_diagonal, tol_category::exact);
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, vector));
-
-  TCAPICT_EXPECT_ELEMS(fix, vector, {3}, listed, tol_category::exact);
+  const double all_non_zero_3[3] = {7.5, -8.5, 9.5};
+  check_diag_extract_from_diagonal(fix, all_non_zero_3);
+  const double all_non_zero_5[5] = {7.5, -8.5, 9.5, -6.5, 5.5};
+  check_diag_extract_from_diagonal(fix, all_non_zero_5);
+  const double with_zero[3] = {7.5, 0.0, -9.5};
+  check_diag_extract_from_diagonal(fix, with_zero);
 #else
   (void)fix;
 #endif
@@ -1444,26 +1648,166 @@ void test_diag_vec_to_mat_outofplace(tcapi_test_fixture<TenT> &fix) {
 template <typename TenT>
 void test_diag_mat_to_vec_outofplace(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
-  auto &ctx = fix.context();
   const double expected[3] = {4.5, -5.5, 6.5};
-  auto matrix = diag_input_matrix(fix, expected);
+  check_diag_extract_outofplace(fix, 3, 3, expected);
+#else
+  (void)fix;
+#endif
+}
 
-  TenT vector;
-  TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, matrix, vector));
+// --- diag: matrix to vector, non-square ---
 
-  TCAPICT_EXPECT_ELEMS(
-      fix, vector, {3},
-      [&](const tcapi::elem_coors_t<TenT> &c) { return expected[c[0]]; },
-      tol_category::exact);
+// TCAPI V1's diag takes a second-order input of shape {M, N} to its main
+// diagonal of length min(M, N). Stored row by row, element (i, i) of an
+// {M, N} input sits at offset (N + 1) i; a backend that reads (M + 1) i, which
+// agrees for a square input, reads (0, 4) for i = 1 of the wide {3, 6} input
+// and (2, 1) for i = 1 of the tall {6, 3} one, and does not pass. One that adds
+// the column difference N - M to (M + 1) i only once, which is right for
+// i = 1, reads (1, 5) and (3, 2) for i = 2, so each diagonal has three
+// elements. A result of length M fails the tall input and one of length N the
+// wide one, and one of length floor(sqrt(M N)), which also agrees for a square
+// input, has length 4 for both. The wide input has a zero on its diagonal, so
+// that a backend that extracts only the non-zero diagonal elements does not
+// pass. The single-row input has a diagonal of length 1, so that a backend that
+// drops bonds of extent 1 from the result does not pass. The single-column
+// input has a trailing extent of 1, so that a backend that drops it and takes
+// the input for a first-order one, promoting it, does not pass.
 
-  // Input unchanged, every element read back after its shape; see
-  // "Out-of-place inputs" in CONTRIBUTING.md.
-  TCAPICT_EXPECT_ELEMS(
-      fix, matrix, {3, 3},
-      [&](const tcapi::elem_coors_t<TenT> &c) {
-        return diag_input_value(expected, c[0], c[1]);
-      },
-      tol_category::exact);
+template <typename TenT>
+void test_diag_mat_to_vec_wide(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[3] = {7.5, 0.0, -8.5};
+  check_diag_extract_inplace(fix, 3, 6, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_tall(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[3] = {4.5, -5.5, 6.5};
+  check_diag_extract_inplace(fix, 6, 3, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_wide_outofplace(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[3] = {7.5, 0.0, -8.5};
+  check_diag_extract_outofplace(fix, 3, 6, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_tall_outofplace(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[3] = {4.5, -5.5, 6.5};
+  check_diag_extract_outofplace(fix, 6, 3, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_single_row(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[1] = {6.5};
+  check_diag_extract_inplace(fix, 1, 3, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_single_row_outofplace(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[1] = {6.5};
+  check_diag_extract_outofplace(fix, 1, 3, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_single_column(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[1] = {5.5};
+  check_diag_extract_inplace(fix, 3, 1, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_single_column_outofplace(
+    tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[1] = {5.5};
+  check_diag_extract_outofplace(fix, 3, 1, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+// --- diag: matrix to vector, transposed non-square ---
+
+// The input is the transpose of a non-square matrix; see
+// set_transposed_diag_input. TCAPI V1 defines its operations by logical tensor
+// elements, not by storage representation. When the transpose keeps the
+// source's storage, a backend that reads (i, i) of an {M, N} input at storage
+// offset (N + 1) i, right for one stored row by row, does not pass: the
+// {3, 4} transpose of a {4, 3} matrix holds it at 4i, not 5i, and the {4, 3}
+// transpose of a {3, 4} matrix at 5i, not 4i. Each diagonal has three
+// elements, so a stride wrong only from its second step is read too. A backend
+// that reads (M + 1) i, which the non-square tests reject, passes the first on
+// such storage, and one that reads (min(N, source column count) + 1) i passes
+// the first and fails the second.
+
+template <typename TenT>
+void test_diag_mat_to_vec_transposed(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && !defined(TCAPICT_SKIP_TRANSPOSE) &&         \
+    defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[3] = {1.5, -2.5, 3.5};
+  check_diag_extract_transposed_inplace(fix, 4, 3, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_transposed_outofplace(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && !defined(TCAPICT_SKIP_TRANSPOSE) &&         \
+    defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[3] = {1.5, -2.5, 3.5};
+  check_diag_extract_transposed_outofplace(fix, 4, 3, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_transposed_tall(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && !defined(TCAPICT_SKIP_TRANSPOSE) &&         \
+    defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[3] = {3.5, -4.5, 5.5};
+  check_diag_extract_transposed_inplace(fix, 3, 4, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_transposed_tall_outofplace(
+    tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && !defined(TCAPICT_SKIP_TRANSPOSE) &&         \
+    defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[3] = {3.5, -4.5, 5.5};
+  check_diag_extract_transposed_outofplace(fix, 3, 4, diagonal);
 #else
   (void)fix;
 #endif
@@ -1608,6 +1952,22 @@ void test_stack_last_axis(tcapi_test_fixture<TenT> &fix) {
   X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_from_eye)         \
   X(__VA_ARGS__, "tensor_manipulation", test_diag_vec_to_mat_outofplace)       \
   X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_outofplace)       \
+  X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_wide)             \
+  X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_tall)             \
+  X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_wide_outofplace)  \
+  X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_tall_outofplace)  \
+  X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_single_row)       \
+  X(__VA_ARGS__, "tensor_manipulation",                                        \
+    test_diag_mat_to_vec_single_row_outofplace)                                \
+  X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_single_column)    \
+  X(__VA_ARGS__, "tensor_manipulation",                                        \
+    test_diag_mat_to_vec_single_column_outofplace)                             \
+  X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_transposed)       \
+  X(__VA_ARGS__, "tensor_manipulation",                                        \
+    test_diag_mat_to_vec_transposed_outofplace)                                \
+  X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_transposed_tall)  \
+  X(__VA_ARGS__, "tensor_manipulation",                                        \
+    test_diag_mat_to_vec_transposed_tall_outofplace)                           \
   X(__VA_ARGS__, "tensor_manipulation", test_stack_basic)                      \
   X(__VA_ARGS__, "tensor_manipulation", test_stack_last_axis)
 
