@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <exception>
 #include <functional>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -292,10 +293,29 @@ void test_normalize_edge_cases(tcapi_test_fixture<TenT> &fix) {
   TCAPICT_ASSERT_CLOSE(
       real_part<TenT>(tcapi::get_elem(ctx, single_elem, {1, 1})), 1.0, tol);
 
-  // Zero tensor
-  auto zero_tensor = tcapi::zeros<TenT>(ctx, {2, 2});
-  auto norm_zero = tcapi::normalize(ctx, zero_tensor);
-  TCAPICT_ASSERT_CLOSE(std::abs(norm_zero), 0.0, tol);
+  // A small norm. A backend that adds a constant to the norm, or bounds it from
+  // below by one, can pass at larger norms, and fails here when that constant
+  // is well above this norm. The scale is a power of two, so the elements are
+  // exact, and half the real type's exponent range bounds it, so their squares
+  // do not underflow.
+  const double scale = std::ldexp(
+      1.0,
+      std::max(-60,
+               std::numeric_limits<tcapi::real_t<TenT>>::min_exponent / 2));
+  auto small = tcapi::zeros<TenT>(ctx, {2, 2});
+  tcapi::set_elem(ctx, small, {0, 0}, make_elem<TenT>(3.0 * scale));
+  tcapi::set_elem(ctx, small, {0, 1}, make_elem<TenT>(4.0 * scale));
+
+  auto norm_small = tcapi::normalize(ctx, small);
+  // In units of the scale, since the norm itself can be below tol.
+  TCAPICT_ASSERT_CLOSE(norm_small / scale, 5.0, tol);
+  TCAPICT_ASSERT_CLOSE(real_part<TenT>(tcapi::get_elem(ctx, small, {0, 0})),
+                       0.6, tol);
+  TCAPICT_ASSERT_CLOSE(real_part<TenT>(tcapi::get_elem(ctx, small, {0, 1})),
+                       0.8, tol);
+
+  // No test normalizes a zero tensor: no scaling gives it unit norm, and
+  // TCAPI V1 does not say what normalize does then.
 #else
   (void)fix;
 #endif
@@ -343,6 +363,21 @@ template <typename TenT> void test_norm_2x2(tcapi_test_fixture<TenT> &fix) {
   auto identity = tcapi::eye<TenT>(ctx, 2);
   auto norm_val = tcapi::norm(ctx, identity);
   TCAPICT_ASSERT_CLOSE(norm_val, std::sqrt(2.0), tol);
+#else
+  (void)fix;
+#endif
+}
+
+// --- norm: zero tensor ---
+
+// A norm that divides by the largest magnitude without checking for zero gives
+// NaN here.
+template <typename TenT> void test_norm_zero(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_NORM) && !defined(TCAPICT_SKIP_ZEROS)
+  auto &ctx = fix.context();
+  auto tol = tolerance(fix, tol_category::reduction, 4);
+  auto zero_tensor = tcapi::zeros<TenT>(ctx, {2, 2});
+  TCAPICT_ASSERT_CLOSE(tcapi::norm(ctx, zero_tensor), 0.0, tol);
 #else
   (void)fix;
 #endif
@@ -2537,6 +2572,7 @@ void test_eigvalsh_ascending(tcapi_test_fixture<TenT> &fix) {
   X(__VA_ARGS__, "linear_algebra", test_normalize_edge_cases)                  \
   X(__VA_ARGS__, "linear_algebra", test_normalize_zeroth_order)                \
   X(__VA_ARGS__, "linear_algebra", test_norm_2x2)                              \
+  X(__VA_ARGS__, "linear_algebra", test_norm_zero)                             \
   X(__VA_ARGS__, "linear_algebra", test_norm_zeroth_order)                     \
   X(__VA_ARGS__, "linear_algebra", test_contract_matmul)                       \
   X(__VA_ARGS__, "linear_algebra", test_contract_dot_product)                  \
