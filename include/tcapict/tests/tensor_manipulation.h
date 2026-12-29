@@ -1426,12 +1426,12 @@ void check_diag_extract_outofplace(tcapi_test_fixture<TenT> &fix,
 }
 
 // Promotes a vector holding `expected` to its diagonal tensor with diag and
-// extracts the diagonal back, expecting `expected`: once from the diagonal
-// tensor after reading it back, which also asserts the promotion and covers a
-// backend whose reads lay out compact storage while its diag keeps reading the
-// compact form, and once each in place and out of place from a diagonal tensor
-// nothing has read, so that such a layout on read does not hand the extraction
-// every element. The out-of-place input is read back afterwards; see
+// extracts the diagonal back, expecting `expected`, in place and out of place,
+// each from a diagonal tensor that has been read back and from one nothing has
+// read. The former covers a backend whose reads lay out compact storage while
+// its diag keeps reading the compact form; in the latter, such a layout on read
+// does not hand the extraction every element. The first read-back also asserts
+// the promotion. The out-of-place input is read back after each extraction; see
 // "Out-of-place inputs" in CONTRIBUTING.md. Through TCAPICT_SET_ELEMS and
 // TCAPICT_EXPECT_ELEMS a real value v stands for written<TenT>(v), whose
 // imaginary part for a complex TenT is -0.5v, so an extraction that drops or
@@ -1475,6 +1475,8 @@ void check_diag_extract_from_diagonal(tcapi_test_fixture<TenT> &fix,
   TCAPICT_ASSERT_NOTHROW(tcapi::diag(ctx, source, extracted));
   TCAPICT_EXPECT_ELEMS(fix, extracted, {K}, listed, tol_category::exact);
   TCAPICT_EXPECT_ELEMS(fix, source, {K, K}, on_diagonal, tol_category::exact);
+  // `source` has now been read.
+  expect_diag_extracted_outofplace(fix, source, expected, {K, K}, on_diagonal);
 }
 
 #ifndef TCAPICT_SKIP_TRANSPOSE
@@ -1577,21 +1579,26 @@ void test_diag_mat_to_vec(tcapi_test_fixture<TenT> &fix) {
 // Extracts the diagonal of a diagonal tensor, the result of diag on a
 // first-order input, of which TCAPI V1 says "Implementations may store the
 // result compactly when supported by the underlying TCF", that is, keeping only
-// the diagonal values. Every value of the first two diagonals, of lengths 3
-// and 5, is non-zero, so an extraction that leaves a position of the result
-// unwritten at either length does not pass; some are negative, so neither does
-// one that drops signs. The third diagonal holds a zero, so a backend that
-// keeps only the non-zero values and extracts only those returns too short a
-// result.
+// the diagonal values. Every value of the first three diagonals, of lengths 3,
+// 4 and 5, is non-zero, so an extraction that leaves a position of the result
+// unwritten at one of those lengths does not pass; some are negative, so
+// neither does one that drops signs. The other two diagonals hold a zero, for a
+// backend that keeps only the non-zero values: one that extracts only those
+// returns too short a result, and so does, when the zero is last, one that
+// takes the last stored index plus one for the length.
 template <typename TenT>
 void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
   const double all_non_zero_3[3] = {7.5, -8.5, 9.5};
   check_diag_extract_from_diagonal(fix, all_non_zero_3);
+  const double all_non_zero_4[4] = {7.5, -8.5, 9.5, -6.5};
+  check_diag_extract_from_diagonal(fix, all_non_zero_4);
   const double all_non_zero_5[5] = {7.5, -8.5, 9.5, -6.5, 5.5};
   check_diag_extract_from_diagonal(fix, all_non_zero_5);
-  const double with_zero[3] = {7.5, 0.0, -9.5};
-  check_diag_extract_from_diagonal(fix, with_zero);
+  const double with_inner_zero[3] = {7.5, 0.0, -9.5};
+  check_diag_extract_from_diagonal(fix, with_inner_zero);
+  const double with_last_zero[3] = {7.5, -8.5, 0.0};
+  check_diag_extract_from_diagonal(fix, with_last_zero);
 #else
   (void)fix;
 #endif
@@ -1650,6 +1657,33 @@ void test_diag_mat_to_vec_outofplace(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
   const double expected[3] = {4.5, -5.5, 6.5};
   check_diag_extract_outofplace(fix, 3, 3, expected);
+#else
+  (void)fix;
+#endif
+}
+
+// --- diag: matrix to vector, even length ---
+
+// An extraction that copies elements in pairs while i + 2 < length, and an odd
+// last one separately, never writes the last pair of an even-length diagonal.
+// Both values of that pair are non-zero here, so it does not pass.
+
+template <typename TenT>
+void test_diag_mat_to_vec_even_length(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[4] = {7.5, -8.5, 9.5, -6.5};
+  check_diag_extract_inplace(fix, 4, 4, diagonal);
+#else
+  (void)fix;
+#endif
+}
+
+template <typename TenT>
+void test_diag_mat_to_vec_even_length_outofplace(
+    tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
+  const double diagonal[4] = {7.5, -8.5, 9.5, -6.5};
+  check_diag_extract_outofplace(fix, 4, 4, diagonal);
 #else
   (void)fix;
 #endif
@@ -1952,6 +1986,9 @@ void test_stack_last_axis(tcapi_test_fixture<TenT> &fix) {
   X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_from_eye)         \
   X(__VA_ARGS__, "tensor_manipulation", test_diag_vec_to_mat_outofplace)       \
   X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_outofplace)       \
+  X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_even_length)      \
+  X(__VA_ARGS__, "tensor_manipulation",                                        \
+    test_diag_mat_to_vec_even_length_outofplace)                               \
   X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_wide)             \
   X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_tall)             \
   X(__VA_ARGS__, "tensor_manipulation", test_diag_mat_to_vec_wide_outofplace)  \
