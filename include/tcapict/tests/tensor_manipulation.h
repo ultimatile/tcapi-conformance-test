@@ -1580,12 +1580,12 @@ void test_diag_mat_to_vec(tcapi_test_fixture<TenT> &fix) {
 // first-order input, of which TCAPI V1 says "Implementations may store the
 // result compactly when supported by the underlying TCF", that is, keeping only
 // the diagonal values. Every value of the first three diagonals, of lengths 3,
-// 4 and 5, is non-zero, so an extraction that leaves a position of the result
-// unwritten at one of those lengths does not pass; some are negative, so
-// neither does one that drops signs. The other two diagonals hold a zero, for a
-// backend that keeps only the non-zero values: one that extracts only those
-// returns too short a result, and so does, when the zero is last, one that
-// takes the last stored index plus one for the length.
+// 4 and 5, is non-zero, so an extraction that leaves a position of a
+// zero-initialized result unwritten at one of those lengths does not pass; some
+// are negative, so neither does one that drops signs. The other two diagonals
+// hold a zero, for a backend that keeps only the non-zero values: one that
+// extracts only those returns too short a result, and so does, when the zero is
+// last, one that takes the last stored index plus one for the length.
 template <typename TenT>
 void test_diag_mat_to_vec_from_diagonal(tcapi_test_fixture<TenT> &fix) {
 #if !defined(TCAPICT_SKIP_DIAG) && defined(TCAPICT_HAS_ELEM_SWEEP)
@@ -1666,7 +1666,8 @@ void test_diag_mat_to_vec_outofplace(tcapi_test_fixture<TenT> &fix) {
 
 // An extraction that copies elements in pairs while i + 2 < length, and an odd
 // last one separately, never writes the last pair of an even-length diagonal.
-// Both values of that pair are non-zero here, so it does not pass.
+// Both values of that pair are non-zero here, so it does not pass when its
+// result starts out as zeros.
 
 template <typename TenT>
 void test_diag_mat_to_vec_even_length(tcapi_test_fixture<TenT> &fix) {
