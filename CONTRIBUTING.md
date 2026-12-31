@@ -75,7 +75,7 @@ When `CYTNX_BACKEND_DIR` is set in the environment, the script skips step 1: it 
 make integration-test
 ```
 
-Builds, then runs cytnx's `TCAPITests` test through `ctest`, so the run gets any environment variables cytnx sets for that test, such as `ASAN_OPTIONS` in an AddressSanitizer build. A variable cytnx sets there replaces the value you set.
+Builds, then runs cytnx's `TCAPITests` test through `ctest`, so the run gets any environment variables cytnx sets for that test, such as `ASAN_OPTIONS` with its `brew-debug` preset. A variable cytnx sets there replaces the value you set.
 
 ### Restore the cytnx submodule
 

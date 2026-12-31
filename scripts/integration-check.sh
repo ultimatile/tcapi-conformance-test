@@ -140,8 +140,8 @@ cmake_build() {
 
 run_tests() {
   # Run cytnx's ctest entry rather than the binary itself: cytnx sets the
-  # environment a run needs on the entry, such as ASAN_OPTIONS in an
-  # AddressSanitizer build. Start ctest in build/test, not build, where some
+  # environment a run needs on the entry, such as ASAN_OPTIONS with its
+  # brew-debug preset. Start ctest in build/test, not build, where some
   # cytnx revisions give it no entries:
   # https://github.com/r-ccs-cms/tcapi-backend-cytnx/issues/45
   # Without --no-tests=error ctest succeeds when it finds no such entry, and
