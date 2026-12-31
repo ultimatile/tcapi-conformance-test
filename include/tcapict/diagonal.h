@@ -25,9 +25,8 @@ namespace tcapict {
 enum class diag_order {
   /// The element at {i, i} is compared with expected[i].
   as_listed,
-  /// The diagonal is compared with the expected values as a multiset, by
-  /// close_in_some_order. For outputs whose order TCAPI V1 leaves open, such as
-  /// eig's.
+  /// The diagonal is compared with the expected values in any order, for
+  /// outputs whose order TCAPI V1 leaves open, such as eig's.
   any,
 };
 
@@ -42,9 +41,8 @@ enum class diag_order {
 /// `ctx` is the context the operation that produced `tensor` was called with.
 /// It checks order 2, shape {n, n} and size n * n, in that order before any
 /// element is read, then every element. An off-diagonal element must be exactly
-/// zero in both parts. The real and the imaginary part of a diagonal element
-/// must each differ from the expected value's by less than `tol`, or equal it
-/// when `tol` is zero; the imaginary part of a real element is zero.
+/// zero in both parts. A diagonal element must agree with the expected value
+/// within `tol` in both parts, by close_within.
 /// `arrangement` says which diagonal element each expected value is compared
 /// with. A mismatch, or a std::exception from order, shape, size or get_elem,
 /// is reported at `file`:`line`. Call it through TCAPICT_EXPECT_DIAGONAL, which

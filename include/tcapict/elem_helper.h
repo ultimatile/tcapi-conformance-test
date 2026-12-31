@@ -13,16 +13,14 @@
 namespace tcapict {
 
 /// True when `actual` differs from `expected` by less than `tol`, or equals it
-/// when `tol` is zero. A NaN is close to nothing.
+/// when `tol` is zero.
 inline bool close_within(double actual, double expected, double tol) {
   return tol == 0 ? actual == expected : std::abs(actual - expected) < tol;
 }
 
-/// True when `actual` and `expected` hold equally many values and some order of
-/// `actual` agrees with `expected` value by value, each real and each imaginary
-/// part by close_within. It tries every order, so it suits the few values of a
-/// test's spectrum. Sorting both lists first would not do for complex values:
-/// rounding can order two equal real parts either way.
+/// True when `actual`, in some order, agrees with `expected` by close_within in
+/// both parts. It does not sort, since rounding can order two equal real parts
+/// either way.
 inline bool
 close_in_some_order(const std::vector<std::complex<double>> &actual,
                     const std::vector<std::complex<double>> &expected,
@@ -108,6 +106,12 @@ template <typename TenT> double imag_part(tcapi::elem_t<TenT> elem) {
   } else {
     return 0.0;
   }
+}
+
+/// The element as a complex value.
+template <typename TenT>
+std::complex<double> complex_value(tcapi::elem_t<TenT> elem) {
+  return {real_part<TenT>(elem), imag_part<TenT>(elem)};
 }
 
 /// True when the tensor type's element type is complex.

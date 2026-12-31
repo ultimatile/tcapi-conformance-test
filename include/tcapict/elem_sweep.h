@@ -117,9 +117,8 @@ template <typename TenT> tcapi::elem_t<TenT> written_elem(double v) {
   return make_elem<TenT>(w.real(), w.imag());
 }
 
-/// The element value a `value_at` result stands for in `TCAPICT_SET_ELEMS` and
-/// `TCAPICT_EXPECT_ELEMS`: `written<TenT>(value)` for a real one, and a
-/// `std::complex<double>` as it is.
+/// The element value a `value_at` result stands for: `written<TenT>(value)` for
+/// a real one, and a `std::complex<double>` as it is.
 template <typename TenT, typename Value>
 std::complex<double> value_of(const Value &value) {
   if constexpr (std::is_arithmetic_v<Value>) {
@@ -129,18 +128,17 @@ std::complex<double> value_of(const Value &value) {
   }
 }
 
-/// Sets the element at every coordinate `coors` of `tensor` to the value
-/// `value_at(coors)` stands for. A real result `v` stands for the value with
-/// real part `v` and, for a complex element type, imaginary part `-0.5 * v`, so
-/// that an operation losing or conjugating imaginary parts is visible; a
-/// `std::complex<double>` result is written as it is, without its imaginary
-/// part for a real element type. Pairs with `TCAPICT_EXPECT_ELEMS`, so a test
-/// can build an input and check it with the same function; real-coefficient
-/// linear operations keep the imaginary part of a value given as a real `v` at
-/// `-0.5` times the real part. A std::exception from shape, set_elem or
-/// `value_at`, an assertion failing in `value_at` included, is reported at
-/// `file`:`line` as detail::nothrow_call reports it; call it through
-/// TCAPICT_SET_ELEMS, which passes the caller's location.
+/// Sets the element at every coordinate `coors` of `tensor` to the value with
+/// real part `v = value_at(coors)`, for a real `v`, and, for a complex element
+/// type, imaginary part `-0.5 * v`, so that an operation losing or conjugating
+/// imaginary parts is visible. Pairs with `TCAPICT_EXPECT_ELEMS`, so a test can
+/// build an input and check it with the same function; real-coefficient linear
+/// operations keep the imaginary part at `-0.5` times the real part. A
+/// `std::complex<double>` result is written as it is, and must be real for a
+/// real element type. A std::exception from shape, set_elem or `value_at`, an
+/// assertion failing in `value_at` included, is reported at `file`:`line` as
+/// detail::nothrow_call reports it; call it through TCAPICT_SET_ELEMS, which
+/// passes the caller's location.
 template <typename TenT, typename ValueAt>
 void set_elems_at(const char *file, int line, tcapi_test_fixture<TenT> &fix,
                   TenT &tensor, ValueAt value_at) {
@@ -151,6 +149,11 @@ void set_elems_at(const char *file, int line, tcapi_test_fixture<TenT> &fix,
       shape, [&](const tcapi::elem_coors_t<TenT> &coors) {
         const auto value = value_of<TenT>(
             detail::nothrow_call(file, line, [&] { return value_at(coors); }));
+        if (!is_complex_v<TenT> && value.imag() != 0.0) {
+          detail::fail_at(file, line,
+                          "a real element type cannot hold a value with an "
+                          "imaginary part");
+        }
         const auto elem = make_elem<TenT>(value.real(), value.imag());
         detail::nothrow_call(
             file, line, [&] { tcapi::set_elem(ctx, tensor, coors, elem); });

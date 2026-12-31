@@ -56,12 +56,9 @@
 //
 // The tests that build or check tensors through the helpers in
 // include/tcapict/elem_sweep.h and include/tcapict/zeroth_order.h, among them
-// the concatenate, stack and linear_combine tests, most zeroth-order tests,
-// test_eig_distinct, test_eig_complex_eigenvalues, test_eigh_ascending,
-// test_eigh_hermitian, test_eigvals_complex_eigenvalues and
-// test_eigvalsh_hermitian, reach set_elem, shape and get_elem through them and,
-// apart from the tests of the other constructors, build their inputs with
-// zeros. Defining any of
+// the concatenate, stack and linear_combine tests and most zeroth-order tests,
+// reach set_elem, shape and get_elem through them and, apart from the tests of
+// the other constructors, build their inputs with zeros. Defining any of
 // TCAPICT_SKIP_ZEROS, TCAPICT_SKIP_SET_ELEM, TCAPICT_SKIP_GET_ELEM or
 // TCAPICT_SKIP_SHAPE therefore skips those tests too, so a gap in one of those
 // four APIs is not reported as a failure of the API a test is about. The

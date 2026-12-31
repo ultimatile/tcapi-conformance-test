@@ -1336,7 +1336,7 @@ auto diag_input_at(const double (&diagonal)[K], std::size_t cols) {
 // Sets `matrix`, which the caller makes with zeros of shape {rows, cols}, to
 // hold diag_input_value(diagonal, cols, i, j) at (i, j), so that its main
 // diagonal is `diagonal`. Each element is written as written_elem writes it,
-// as TCAPICT_SET_ELEMS does, so each non-zero element of a complex TenT also
+// so each non-zero element of a complex TenT also
 // has the non-zero imaginary part -0.5 times its real part, and an extraction
 // that drops or conjugates imaginary parts does not pass. The shape is
 // asserted, and the loop then visits the coordinates of that asserted shape,
