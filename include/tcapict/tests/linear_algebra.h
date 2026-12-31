@@ -1411,48 +1411,46 @@ inline auto elems_of(matrix a) {
 }
 
 /// The eigenvalues of hermitian_input, in ascending order.
-inline std::vector<std::complex<double>> hermitian_eigenvalues() {
-  return {-3.5, 0.0, 1.5};
+template <typename TenT>
+std::vector<std::complex<double>> hermitian_eigenvalues() {
+  return {is_complex_v<TenT> ? -2.5 : -3.5, 0.0, 1.5};
 }
 
 /// A Hermitian matrix, complex for a complex element type. It is 3 x 3 because
 /// the eigenvectors of a symmetric 2 x 2 matrix can form a symmetric matrix,
 /// which hides a backend returning them as rows. The faults this input and
 /// general_input reject are derived in
-/// https://github.com/ultimatile/tcapi-conformance-test/issues/77#issuecomment-8261322673
+/// https://github.com/ultimatile/tcapi-conformance-test/issues/77#issuecomment-8262717787
 template <typename TenT> matrix hermitian_input() {
   if constexpr (is_complex_v<TenT>) {
-    return {{-2.0, {0.0, 2.0}, 0.5},
-            {{0.0, -2.0}, 0.0, {0.0, 1.0}},
-            {0.5, {0.0, -1.0}, 0.0}};
+    return {{-1.0, {0.5, 1.0}, {-0.5, 1.0}},
+            {{0.5, -1.0}, 0.0, {0.5, -1.0}},
+            {{-0.5, -1.0}, {0.5, 1.0}, 0.0}};
   } else {
     return {{-2.0, -2.0, 0.5}, {-2.0, 0.0, 1.0}, {0.5, 1.0, 0.0}};
   }
 }
 
-/// The factor that makes general_input complex for a complex element type.
-template <typename TenT> std::complex<double> general_factor() {
-  return {1.0, is_complex_v<TenT> ? 1.0 : 0.0};
-}
-
 /// The eigenvalues of general_input.
 template <typename TenT>
 std::vector<std::complex<double>> general_eigenvalues() {
-  const auto factor = general_factor<TenT>();
-  return {0.0, factor * std::complex<double>(-0.5, 1.0),
-          factor * std::complex<double>(-0.5, -1.0)};
+  if constexpr (is_complex_v<TenT>) {
+    return {0.0, {-1.5, 1.5}, {1.5, -0.5}};
+  } else {
+    return {0.0, {-0.5, 0.5}, {-0.5, -0.5}};
+  }
 }
 
 /// A matrix that is not normal, with two non-real eigenvalues, complex for a
 /// complex element type.
 template <typename TenT> matrix general_input() {
-  matrix a{{0.5, 0.0, -1.0}, {0.0, -0.5, -1.0}, {1.0, 0.5, -1.0}};
-  for (auto &row : a) {
-    for (auto &value : row) {
-      value *= general_factor<TenT>();
-    }
+  if constexpr (is_complex_v<TenT>) {
+    return {{{-1.0, 1.0}, {-1.0, -1.0}, {-0.5, 1.0}},
+            {{0.5, -0.5}, {0.5, -0.5}, {-0.5, -1.0}},
+            {{-1.0, -1.0}, {1.0, 1.0}, {0.5, 0.5}}};
+  } else {
+    return {{-1.0, -0.5, -0.5}, {1.5, 0.5, 0.5}, {-0.5, -0.5, -0.5}};
   }
-  return a;
 }
 
 #if defined(TCAPICT_HAS_DIAGONAL_CHECK)
@@ -1655,7 +1653,8 @@ void test_eigh_hermitian(tcapi_test_fixture<TenT> &fix) {
   const auto a = eigen_check::hermitian_input<TenT>();
   auto matrix = tcapi::zeros<TenT>(fix.context(), {3, 3});
   TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
-  eigen_check::check_eigh(fix, matrix, a, eigen_check::hermitian_eigenvalues());
+  eigen_check::check_eigh(fix, matrix, a,
+                          eigen_check::hermitian_eigenvalues<TenT>());
 #else
   (void)fix;
 #endif
@@ -2725,7 +2724,7 @@ void test_eigvalsh_hermitian(tcapi_test_fixture<TenT> &fix) {
   tcapi::eigvalsh(ctx, matrix, 1, eigenvalues);
 
   const auto tol = tolerance(fix, tol_category::factorization);
-  const auto expected = eigen_check::hermitian_eigenvalues();
+  const auto expected = eigen_check::hermitian_eigenvalues<TenT>();
   const auto values =
       eigen_check::list_values(ctx, eigenvalues, expected.size());
   for (std::size_t i = 0; i < expected.size(); ++i) {
