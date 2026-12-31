@@ -215,3 +215,10 @@ Its entries name these diagonal tensors: `eye` returns "the N×N identity tensor
 Off-diagonal elements must be exactly zero, since TCAPI V1 defines a diagonal tensor as one "whose off-diagonal logical tensor elements are zero".
 TCAPI V1 fixes the order of the diagonal for `svd` ("non-increasing order") and for `eigh` ("ascending order").
 It states none for `eig`, nor for the `sigma` of `trunc_svd`, whose entry says that the routine "follows the same matricization and SVD convention as svd" and retains the singular values "in descending order" but states no order for the diagonal of its output `sigma`; so the `trunc_svd` tests, and the `eig` tests wherever the eigenvalues are not all equal, compare the diagonal as a multiset, through `diag_order::any` in `include/tcapict/diagonal.h`.
+
+### Eigenvectors
+
+TCAPI V1's `eig` entry says that "the columns of $`V`$ are the corresponding right eigenvectors", and that `v` is $`V`$ folded back "so that the last bond indexes eigenvectors"; its `eigh` entry says that "the corresponding eigenvectors are returned in `v`".
+Neither fixes an eigenvector's length or phase, so no test asserts either.
+The tests check that each column is not zero and satisfies the eigenvalue equation, through `expect_eigenpairs` in `include/tcapict/tests/linear_algebra.h`, after dividing the column by its largest modulus: the tolerance is absolute, so it would accept any column short enough, whatever its direction, and could reject a correct one that is long.
+They compare the modulus of the difference, since comparing its real and imaginary parts separately would depend on the phase.
