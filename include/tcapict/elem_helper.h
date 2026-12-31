@@ -14,7 +14,8 @@ namespace tcapict {
 
 /// True when `actual` differs from `expected` by less than `tol`, or equals it
 /// when `tol` is zero.
-inline bool close_within(double actual, double expected, double tol) {
+template <typename Real>
+bool close_within(double actual, double expected, Real tol) {
   return tol == 0 ? actual == expected : std::abs(actual - expected) < tol;
 }
 
