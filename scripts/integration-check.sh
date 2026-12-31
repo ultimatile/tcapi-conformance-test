@@ -43,7 +43,7 @@ Subcommands:
             (default-path only) -> refuse unless .gitmodules registers an
             initialized submodule at external/tcapict -> override
             external/tcapict -> cmake build
-  test      same as check, then run \$CYTNX_BACKEND_DIR/build/test/TCAPITests
+  test      same as check, then run cytnx's TCAPITests ctest entry
   restore   restore external/tcapict to the cytnx submodule pin
 
 Environment:
@@ -139,10 +139,15 @@ cmake_build() {
 }
 
 run_tests() {
-  local bin="$CYTNX_BACKEND_DIR/build/test/TCAPITests"
-  [[ -x "$bin" ]] || fail "test binary not found at $bin (build did not produce it)"
-  log "running $bin"
-  "$bin"
+  # Run cytnx's ctest entry rather than the binary itself: cytnx sets the
+  # environment a run needs on the entry, such as ASAN_OPTIONS with its
+  # brew-debug preset. Start ctest in build/test, not build, where some
+  # cytnx revisions give it no entries:
+  # https://github.com/r-ccs-cms/tcapi-backend-cytnx/issues/45
+  # Without --no-tests=error ctest succeeds when it finds no such entry, and
+  # without --verbose it hides how many test cases a passing run ran.
+  log "running cytnx's TCAPITests ctest entry"
+  ctest --test-dir "$CYTNX_BACKEND_DIR/build/test" -R '^TCAPITests$' --no-tests=error --verbose
 }
 
 restore_tcapict() {

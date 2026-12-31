@@ -75,7 +75,9 @@ When `CYTNX_BACKEND_DIR` is set in the environment, the script skips step 1: it 
 make integration-test
 ```
 
-Builds, then runs `$CYTNX_BACKEND_DIR/build/test/TCAPITests` directly.
+Builds, then runs cytnx's `TCAPITests` test through `ctest`, so the run gets any environment variables cytnx sets for that test, such as `ASAN_OPTIONS` with its `brew-debug` preset. A variable cytnx sets there replaces the value you set.
+
+With that preset, a cytnx revision before [f859a13](https://github.com/r-ccs-cms/tcapi-backend-cytnx/commit/f859a131c65c6ec1316314b803ec9925ac17026f) can pass although AddressSanitizer found an error. The report is then only in a file named `asan_odr_debug.<pid>` in `$CYTNX_BACKEND_DIR/build/test`.
 
 ### Restore the cytnx submodule
 
