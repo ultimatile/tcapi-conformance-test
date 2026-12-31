@@ -1465,7 +1465,7 @@ void expect_eigenpairs(tcapi_test_fixture<TenT> &fix, const matrix &a,
                        const DiagT &lambda_mat, const VecT &v,
                        diag_order arrangement) {
   auto &ctx = fix.context();
-  const auto tol = tolerance(fix, tol_category::factorization);
+  const double tol = tolerance(fix, tol_category::factorization);
   const std::size_t n = a.size();
   TCAPICT_ASSERT(eigenvalues.size() == n);
   for (const auto &row : a) {

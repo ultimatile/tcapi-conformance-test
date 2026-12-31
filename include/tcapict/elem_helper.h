@@ -22,10 +22,10 @@ bool close_within(double actual, double expected, Real tol) {
 /// True when `actual`, in some order, agrees with `expected` by close_within in
 /// both parts. It does not sort, since rounding can order two equal real parts
 /// either way.
-template <typename Real>
-bool close_in_some_order(const std::vector<std::complex<double>> &actual,
-                         const std::vector<std::complex<double>> &expected,
-                         Real tol) {
+inline bool
+close_in_some_order(const std::vector<std::complex<double>> &actual,
+                    const std::vector<std::complex<double>> &expected,
+                    double tol) {
   if (actual.size() != expected.size()) {
     return false;
   }
