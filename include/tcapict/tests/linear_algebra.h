@@ -15,6 +15,7 @@
 #include <exception>
 #include <functional>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1394,6 +1395,161 @@ void test_trunc_svd_argument_order(tcapi_test_fixture<TenT> &fix) {
 #endif
 }
 
+// --- eig / eigh / eigvals / eigvalsh: inputs and checks ---
+
+namespace eigen_check {
+
+/// A square matrix, row by row.
+using matrix = std::vector<std::vector<std::complex<double>>>;
+
+/// The elements of `a` as TCAPICT_SET_ELEMS takes them.
+inline auto elems_of(matrix a) {
+  return [a = std::move(a)](const auto &coors) {
+    return a.at(static_cast<std::size_t>(coors.at(0)))
+        .at(static_cast<std::size_t>(coors.at(1)));
+  };
+}
+
+/// The eigenvalues of hermitian_input, in ascending order.
+template <typename TenT>
+std::vector<std::complex<double>> hermitian_eigenvalues() {
+  return {is_complex_v<TenT> ? -2.5 : -3.5, 0.0, 1.5};
+}
+
+/// A Hermitian matrix, complex for a complex element type. It is 3 x 3 because
+/// the eigenvectors of a symmetric 2 x 2 matrix can form a symmetric matrix,
+/// which hides a backend returning them as rows. The faults this input and
+/// general_input reject are derived in
+/// https://github.com/ultimatile/tcapi-conformance-test/issues/77#issuecomment-8262717787
+template <typename TenT> matrix hermitian_input() {
+  if constexpr (is_complex_v<TenT>) {
+    return {{-1.0, {0.5, 1.0}, {-0.5, 1.0}},
+            {{0.5, -1.0}, 0.0, {0.5, -1.0}},
+            {{-0.5, -1.0}, {0.5, 1.0}, 0.0}};
+  } else {
+    return {{-2.0, -2.0, 0.5}, {-2.0, 0.0, 1.0}, {0.5, 1.0, 0.0}};
+  }
+}
+
+/// The eigenvalues of general_input.
+template <typename TenT>
+std::vector<std::complex<double>> general_eigenvalues() {
+  if constexpr (is_complex_v<TenT>) {
+    return {0.0, {-1.5, 1.5}, {1.5, -0.5}};
+  } else {
+    return {0.0, {-0.5, 0.5}, {-0.5, -0.5}};
+  }
+}
+
+/// A matrix that is not normal, with two non-real eigenvalues, complex for a
+/// complex element type.
+template <typename TenT> matrix general_input() {
+  if constexpr (is_complex_v<TenT>) {
+    return {{{-1.0, 1.0}, {-1.0, -1.0}, {-0.5, 1.0}},
+            {{0.5, -0.5}, {0.5, -0.5}, {-0.5, -1.0}},
+            {{-1.0, -1.0}, {1.0, 1.0}, {0.5, 0.5}}};
+  } else {
+    return {{-1.0, -0.5, -0.5}, {1.5, 0.5, 0.5}, {-0.5, -0.5, -0.5}};
+  }
+}
+
+#if defined(TCAPICT_HAS_DIAGONAL_CHECK)
+/// Asserts that `lambda_mat` is the diagonal tensor of `eigenvalues`, compared
+/// by `arrangement`, and that each column j of `v` is an eigenvector of `a` for
+/// the eigenvalue at {j, j}, as "Eigenvectors" in CONTRIBUTING.md describes.
+/// TCAPI V1 does not state that the columns are independent, so that is not
+/// asserted.
+template <typename TenT, typename DiagT, typename VecT>
+void expect_eigenpairs(tcapi_test_fixture<TenT> &fix, const matrix &a,
+                       const std::vector<std::complex<double>> &eigenvalues,
+                       const DiagT &lambda_mat, const VecT &v,
+                       diag_order arrangement) {
+  auto &ctx = fix.context();
+  const double tol = tolerance(fix, tol_category::factorization);
+  const std::size_t n = a.size();
+  TCAPICT_ASSERT(eigenvalues.size() == n);
+  for (const auto &row : a) {
+    TCAPICT_ASSERT(row.size() == n);
+  }
+  TCAPICT_EXPECT_DIAGONAL(ctx, lambda_mat, eigenvalues, tol, arrangement);
+  TCAPICT_ASSERT(tcapi::order(ctx, v) == 2);
+  const auto shape = tcapi::shape(ctx, v);
+  TCAPICT_ASSERT(shape.size() == 2 && static_cast<std::size_t>(shape[0]) == n &&
+                 static_cast<std::size_t>(shape[1]) == n);
+  for (std::size_t j = 0; j < n; ++j) {
+    const auto lambda = complex_value<DiagT>(
+        tcapi::get_elem(ctx, lambda_mat, coors_of<DiagT>(j, j)));
+    std::vector<std::complex<double>> column(n);
+    double largest = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+      column[i] =
+          complex_value<VecT>(tcapi::get_elem(ctx, v, coors_of<VecT>(i, j)));
+      largest = std::max(largest, std::abs(column[i]));
+    }
+    const std::string label = "column " + std::to_string(j) + " of v";
+    TCAPICT_ASSERT_MSG(largest > 0.0 && std::isfinite(largest),
+                       label +
+                           " is all zeros or NaNs, or has an infinite modulus");
+    for (auto &value : column) {
+      value /= largest;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      std::complex<double> difference = -lambda * column[i];
+      for (std::size_t k = 0; k < n; ++k) {
+        difference += a[i][k] * column[k];
+      }
+      std::ostringstream message;
+      message << label << " is not an eigenvector: row " << i << " is off by "
+              << std::abs(difference) << ", tolerance " << tol;
+      TCAPICT_ASSERT_MSG(std::abs(difference) < tol, message.str());
+    }
+  }
+}
+
+#ifndef TCAPICT_SKIP_EIG
+/// eig of `input`, which holds `a`, checked by expect_eigenpairs.
+template <typename TenT>
+void check_eig(tcapi_test_fixture<TenT> &fix, const TenT &input,
+               const matrix &a,
+               const std::vector<std::complex<double>> &eigenvalues) {
+  tcapi::cplx_ten_t<TenT> lambda_mat, v;
+  tcapi::eig(fix.context(), input, 1, lambda_mat, v);
+  expect_eigenpairs(fix, a, eigenvalues, lambda_mat, v, diag_order::any);
+}
+#endif
+
+#ifndef TCAPICT_SKIP_EIGH
+/// eigh of `input`, which holds `a`, checked by expect_eigenpairs.
+template <typename TenT>
+void check_eigh(tcapi_test_fixture<TenT> &fix, const TenT &input,
+                const matrix &a,
+                const std::vector<std::complex<double>> &eigenvalues) {
+  tcapi::real_ten_t<TenT> lambda_mat;
+  TenT v;
+  tcapi::eigh(fix.context(), input, 1, lambda_mat, v);
+  expect_eigenpairs(fix, a, eigenvalues, lambda_mat, v, diag_order::as_listed);
+}
+#endif
+#endif
+
+#if defined(TCAPICT_HAS_ELEM_SWEEP)
+/// The values of the first-order `list`, after asserting that it holds `n`.
+template <typename Ctx, typename ListT>
+std::vector<std::complex<double>> list_values(Ctx &ctx, const ListT &list,
+                                              std::size_t n) {
+  const auto shape = tcapi::shape(ctx, list);
+  TCAPICT_ASSERT(shape.size() == 1 && static_cast<std::size_t>(shape[0]) == n);
+  std::vector<std::complex<double>> values(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    values[i] =
+        complex_value<ListT>(tcapi::get_elem(ctx, list, coors_of<ListT>(i)));
+  }
+  return values;
+}
+#endif
+
+} // namespace eigen_check
+
 // --- eig (general eigendecomposition of identity) ---
 
 template <typename TenT> void test_eig_identity(tcapi_test_fixture<TenT> &fix) {
@@ -1401,17 +1557,8 @@ template <typename TenT> void test_eig_identity(tcapi_test_fixture<TenT> &fix) {
 #ifdef TCAPICT_SKIP_EIG_SINGLE_PRECISION
   TCAPICT_RETURN_IF_SINGLE_PRECISION;
 #endif
-  auto &ctx = fix.context();
-  auto matrix = tcapi::eye<TenT>(ctx, 2);
-
-  using CplxTenT = tcapi::cplx_ten_t<TenT>;
-  CplxTenT eigenvals, eigenvecs;
-  tcapi::eig(ctx, matrix, 1, eigenvals, eigenvecs);
-
-  TCAPICT_EXPECT_DIAGONAL(ctx, eigenvals, {1.0, 1.0},
-                          tolerance(fix, tol_category::factorization));
-
-  TCAPICT_ASSERT(tcapi::order(ctx, eigenvecs) == 2);
+  auto matrix = tcapi::eye<TenT>(fix.context(), 2);
+  eigen_check::check_eig(fix, matrix, {{1.0, 0.0}, {0.0, 1.0}}, {1.0, 1.0});
 #else
   (void)fix;
 #endif
@@ -1423,25 +1570,35 @@ template <typename TenT> void test_eig_identity(tcapi_test_fixture<TenT> &fix) {
 // lambda^2 - lambda - 2 = (lambda - 2)(lambda + 1), so its eigenvalues are -1
 // and 2, real and distinct. The input is not diagonal and its diagonal (0, 1)
 // holds neither, so a backend that returned the input or its diagonal fails.
-// TCAPI V1 fixes no order for eig's eigenvalues, so the diagonal is compared
-// as a multiset.
 template <typename TenT> void test_eig_distinct(tcapi_test_fixture<TenT> &fix) {
-#if !defined(TCAPICT_SKIP_EIG) && defined(TCAPICT_HAS_DIAGONAL_CHECK)
+#if !defined(TCAPICT_SKIP_EIG) && defined(TCAPICT_HAS_DIAGONAL_CHECK) &&       \
+    defined(TCAPICT_HAS_ELEM_SWEEP)
 #ifdef TCAPICT_SKIP_EIG_SINGLE_PRECISION
   TCAPICT_RETURN_IF_SINGLE_PRECISION;
 #endif
-  auto &ctx = fix.context();
-  auto matrix = tcapi::zeros<TenT>(ctx, {2, 2});
-  tcapi::set_elem(ctx, matrix, {0, 1}, make_elem<TenT>(1.0));
-  tcapi::set_elem(ctx, matrix, {1, 0}, make_elem<TenT>(2.0));
-  tcapi::set_elem(ctx, matrix, {1, 1}, make_elem<TenT>(1.0));
+  const eigen_check::matrix a{{0.0, 1.0}, {2.0, 1.0}};
+  auto matrix = tcapi::zeros<TenT>(fix.context(), {2, 2});
+  TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
+  eigen_check::check_eig(fix, matrix, a, {-1.0, 2.0});
+#else
+  (void)fix;
+#endif
+}
 
-  tcapi::cplx_ten_t<TenT> eigenvals, eigenvecs;
-  tcapi::eig(ctx, matrix, 1, eigenvals, eigenvecs);
+// --- eig: non-real eigenvalues ---
 
-  TCAPICT_EXPECT_DIAGONAL(ctx, eigenvals, {-1.0, 2.0},
-                          tolerance(fix, tol_category::factorization),
-                          diag_order::any);
+template <typename TenT>
+void test_eig_complex_eigenvalues(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_EIG) && defined(TCAPICT_HAS_DIAGONAL_CHECK) &&       \
+    defined(TCAPICT_HAS_ELEM_SWEEP)
+#ifdef TCAPICT_SKIP_EIG_SINGLE_PRECISION
+  TCAPICT_RETURN_IF_SINGLE_PRECISION;
+#endif
+  const auto a = eigen_check::general_input<TenT>();
+  auto matrix = tcapi::zeros<TenT>(fix.context(), {3, 3});
+  TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
+  eigen_check::check_eig(fix, matrix, a,
+                         eigen_check::general_eigenvalues<TenT>());
 #else
   (void)fix;
 #endif
@@ -1455,16 +1612,8 @@ void test_eigh_identity(tcapi_test_fixture<TenT> &fix) {
 #ifdef TCAPICT_SKIP_EIGH_SINGLE_PRECISION
   TCAPICT_RETURN_IF_SINGLE_PRECISION;
 #endif
-  auto &ctx = fix.context();
-  auto matrix = tcapi::eye<TenT>(ctx, 2);
-
-  tcapi::real_ten_t<TenT> eigenvals;
-  TenT eigenvecs;
-  tcapi::eigh(ctx, matrix, 1, eigenvals, eigenvecs);
-
-  TCAPICT_EXPECT_DIAGONAL(ctx, eigenvals, {1.0, 1.0},
-                          tolerance(fix, tol_category::factorization));
-  TCAPICT_ASSERT(tcapi::order(ctx, eigenvecs) == 2);
+  auto matrix = tcapi::eye<TenT>(fix.context(), 2);
+  eigen_check::check_eigh(fix, matrix, {{1.0, 0.0}, {0.0, 1.0}}, {1.0, 1.0});
 #else
   (void)fix;
 #endif
@@ -1478,23 +1627,34 @@ void test_eigh_identity(tcapi_test_fixture<TenT> &fix) {
 // (2, 2) holds neither.
 template <typename TenT>
 void test_eigh_ascending(tcapi_test_fixture<TenT> &fix) {
-#if !defined(TCAPICT_SKIP_EIGH) && defined(TCAPICT_HAS_DIAGONAL_CHECK)
+#if !defined(TCAPICT_SKIP_EIGH) && defined(TCAPICT_HAS_DIAGONAL_CHECK) &&      \
+    defined(TCAPICT_HAS_ELEM_SWEEP)
 #ifdef TCAPICT_SKIP_EIGH_SINGLE_PRECISION
   TCAPICT_RETURN_IF_SINGLE_PRECISION;
 #endif
-  auto &ctx = fix.context();
-  auto matrix = tcapi::zeros<TenT>(ctx, {2, 2});
-  tcapi::set_elem(ctx, matrix, {0, 0}, make_elem<TenT>(2.0));
-  tcapi::set_elem(ctx, matrix, {0, 1}, make_elem<TenT>(1.0));
-  tcapi::set_elem(ctx, matrix, {1, 0}, make_elem<TenT>(1.0));
-  tcapi::set_elem(ctx, matrix, {1, 1}, make_elem<TenT>(2.0));
+  const eigen_check::matrix a{{2.0, 1.0}, {1.0, 2.0}};
+  auto matrix = tcapi::zeros<TenT>(fix.context(), {2, 2});
+  TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
+  eigen_check::check_eigh(fix, matrix, a, {1.0, 3.0});
+#else
+  (void)fix;
+#endif
+}
 
-  tcapi::real_ten_t<TenT> eigenvals;
-  TenT eigenvecs;
-  tcapi::eigh(ctx, matrix, 1, eigenvals, eigenvecs);
+// --- eigh: a 3 x 3 input, complex for a complex element type ---
 
-  TCAPICT_EXPECT_DIAGONAL(ctx, eigenvals, {1.0, 3.0},
-                          tolerance(fix, tol_category::factorization));
+template <typename TenT>
+void test_eigh_hermitian(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_EIGH) && defined(TCAPICT_HAS_DIAGONAL_CHECK) &&      \
+    defined(TCAPICT_HAS_ELEM_SWEEP)
+#ifdef TCAPICT_SKIP_EIGH_SINGLE_PRECISION
+  TCAPICT_RETURN_IF_SINGLE_PRECISION;
+#endif
+  const auto a = eigen_check::hermitian_input<TenT>();
+  auto matrix = tcapi::zeros<TenT>(fix.context(), {3, 3});
+  TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
+  eigen_check::check_eigh(fix, matrix, a,
+                          eigen_check::hermitian_eigenvalues<TenT>());
 #else
   (void)fix;
 #endif
@@ -1996,7 +2156,7 @@ template <typename TenT> struct sparse_values {
 /// part ((5 p) mod 7) - 3. Unlike ramp_over, whose values are affine in the
 /// coordinates and so matricize to rank at most 2, the {2, 3, 4} instance has
 /// full rank with one row bond and with two, and its imaginary parts are not
-/// a multiple of its real parts, as TCAPICT_SET_ELEMS's are, so a factor that
+/// a multiple of its real parts, as written's are, so a factor that
 /// should be conjugated and is not changes the product. As a function it
 /// gives each coordinate's element as TCAPICT_EXPECT_ELEMS compares it; `fill`
 /// writes them into a tensor of `shape` that `zeros` built.
@@ -2083,8 +2243,7 @@ void expect_zero_where(tcapi_test_fixture<TenT> &fix, const TenT &t,
                     static_cast<std::size_t>(c[1]))) {
           return {0.0, 0.0};
         }
-        const auto e = tcapi::get_elem(ctx, t, c);
-        return {real_part<TenT>(e), imag_part<TenT>(e)};
+        return complex_value<TenT>(tcapi::get_elem(ctx, t, c));
       },
       tol_category::exact);
 }
@@ -2523,6 +2682,59 @@ void test_eigvals_distinct(tcapi_test_fixture<TenT> &fix) {
 #endif
 }
 
+// --- eigvals: non-real eigenvalues ---
+
+template <typename TenT>
+void test_eigvals_complex_eigenvalues(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_EIGVALS) && defined(TCAPICT_HAS_ELEM_SWEEP)
+#ifdef TCAPICT_SKIP_EIGVALS_SINGLE_PRECISION
+  TCAPICT_RETURN_IF_SINGLE_PRECISION;
+#endif
+  auto &ctx = fix.context();
+  auto matrix = tcapi::zeros<TenT>(ctx, {3, 3});
+  TCAPICT_SET_ELEMS(fix, matrix,
+                    eigen_check::elems_of(eigen_check::general_input<TenT>()));
+
+  tcapi::cplx_ten_t<TenT> eigenvalues;
+  tcapi::eigvals(ctx, matrix, 1, eigenvalues);
+
+  TCAPICT_ASSERT(
+      close_in_some_order(eigen_check::list_values(ctx, eigenvalues, 3),
+                          eigen_check::general_eigenvalues<TenT>(),
+                          tolerance(fix, tol_category::factorization)));
+#else
+  (void)fix;
+#endif
+}
+
+// --- eigvalsh: a 3 x 3 input, complex for a complex element type ---
+
+template <typename TenT>
+void test_eigvalsh_hermitian(tcapi_test_fixture<TenT> &fix) {
+#if !defined(TCAPICT_SKIP_EIGVALSH) && defined(TCAPICT_HAS_ELEM_SWEEP)
+#ifdef TCAPICT_SKIP_EIGVALSH_SINGLE_PRECISION
+  TCAPICT_RETURN_IF_SINGLE_PRECISION;
+#endif
+  auto &ctx = fix.context();
+  auto matrix = tcapi::zeros<TenT>(ctx, {3, 3});
+  TCAPICT_SET_ELEMS(
+      fix, matrix, eigen_check::elems_of(eigen_check::hermitian_input<TenT>()));
+
+  tcapi::real_ten_t<TenT> eigenvalues;
+  tcapi::eigvalsh(ctx, matrix, 1, eigenvalues);
+
+  const auto tol = tolerance(fix, tol_category::factorization);
+  const auto expected = eigen_check::hermitian_eigenvalues<TenT>();
+  const auto values =
+      eigen_check::list_values(ctx, eigenvalues, expected.size());
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    TCAPICT_ASSERT_CLOSE(values[i].real(), expected[i].real(), tol);
+  }
+#else
+  (void)fix;
+#endif
+}
+
 // --- eigvalsh: distinct eigenvalues in ascending order ---
 
 // The symmetric [[2, 1], [1, 2]] has the eigenvalues 1 and 3; TCAPI V1 returns
@@ -2604,8 +2816,10 @@ void test_eigvalsh_ascending(tcapi_test_fixture<TenT> &fix) {
   X(__VA_ARGS__, "linear_algebra", test_trunc_svd_argument_order)              \
   X(__VA_ARGS__, "linear_algebra", test_eig_identity)                          \
   X(__VA_ARGS__, "linear_algebra", test_eig_distinct)                          \
+  X(__VA_ARGS__, "linear_algebra", test_eig_complex_eigenvalues)               \
   X(__VA_ARGS__, "linear_algebra", test_eigh_identity)                         \
   X(__VA_ARGS__, "linear_algebra", test_eigh_ascending)                        \
+  X(__VA_ARGS__, "linear_algebra", test_eigh_hermitian)                        \
   X(__VA_ARGS__, "linear_algebra", test_exp_identity)                          \
   X(__VA_ARGS__, "linear_algebra", test_exp_diagonal)                          \
   X(__VA_ARGS__, "linear_algebra", test_exp_zero)                              \
@@ -2623,5 +2837,7 @@ void test_eigvalsh_ascending(tcapi_test_fixture<TenT> &fix) {
   X(__VA_ARGS__, "linear_algebra", test_svd_higher_order)                      \
   X(__VA_ARGS__, "linear_algebra", test_eigvals_diagonal)                      \
   X(__VA_ARGS__, "linear_algebra", test_eigvals_distinct)                      \
+  X(__VA_ARGS__, "linear_algebra", test_eigvals_complex_eigenvalues)           \
+  X(__VA_ARGS__, "linear_algebra", test_eigvalsh_hermitian)                    \
   X(__VA_ARGS__, "linear_algebra", test_eigvalsh_diagonal)                     \
   X(__VA_ARGS__, "linear_algebra", test_eigvalsh_ascending)

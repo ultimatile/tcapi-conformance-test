@@ -8,8 +8,8 @@
 #include <tcapict/elem_helper.h>
 #include <tcapict/skip.h>
 
-#include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <iomanip>
 #include <limits>
@@ -25,9 +25,8 @@ namespace tcapict {
 enum class diag_order {
   /// The element at {i, i} is compared with expected[i].
   as_listed,
-  /// The real parts of the diagonal, sorted, are compared with the expected
-  /// values, sorted, and each imaginary part with zero. For outputs whose order
-  /// TCAPI V1 leaves open, such as eig's on a matrix with real eigenvalues.
+  /// The diagonal is compared with the expected values in any order, for
+  /// outputs whose order TCAPI V1 leaves open, such as eig's.
   any,
 };
 
@@ -42,9 +41,8 @@ enum class diag_order {
 /// `ctx` is the context the operation that produced `tensor` was called with.
 /// It checks order 2, shape {n, n} and size n * n, in that order before any
 /// element is read, then every element. An off-diagonal element must be exactly
-/// zero in both parts. A diagonal element's real part must differ from the
-/// expected value by less than `tol`, or equal it when `tol` is zero, and its
-/// imaginary part, for a complex element type, must likewise be zero.
+/// zero in both parts. A diagonal element must agree with the expected value
+/// within `tol` in both parts, by close_within.
 /// `arrangement` says which diagonal element each expected value is compared
 /// with. A mismatch, or a std::exception from order, shape, size or get_elem,
 /// is reported at `file`:`line`. Call it through TCAPICT_EXPECT_DIAGONAL, which
@@ -52,14 +50,15 @@ enum class diag_order {
 template <typename Ctx, typename DiagT>
 void expect_diagonal_at(const char *file, int line, Ctx &ctx,
                         const DiagT &tensor,
-                        const std::vector<double> &expected, double tol,
+                        const std::vector<std::complex<double>> &expected,
+                        double tol,
                         diag_order arrangement = diag_order::as_listed) {
   const std::size_t n = expected.size();
   if (n == 0) {
     detail::fail_at(file, line, "expect_diagonal_at: no expected values given");
   }
   for (std::size_t i = 0; i < n; ++i) {
-    if (std::isnan(expected[i])) {
+    if (std::isnan(expected[i].real()) || std::isnan(expected[i].imag())) {
       detail::fail_at(file, line,
                       "expect_diagonal_at: expected value " +
                           std::to_string(i) + " is NaN");
@@ -101,8 +100,13 @@ void expect_diagonal_at(const char *file, int line, Ctx &ctx,
     detail::fail_at(file, line, oss.str());
   }
 
-  auto close = [tol](double actual, double wanted) {
-    return tol == 0 ? actual == wanted : std::abs(actual - wanted) < tol;
+  auto list_text = [&text](const std::vector<std::complex<double>> &values) {
+    std::string list;
+    for (const auto &v : values) {
+      list += (list.empty() ? "(" : ", (") + text(v.real()) + ", " +
+              text(v.imag()) + ")";
+    }
+    return "{" + list + "}";
   };
   auto fail_part = [&](const char *part, std::size_t i, std::size_t j,
                        double actual, double wanted) {
@@ -113,7 +117,7 @@ void expect_diagonal_at(const char *file, int line, Ctx &ctx,
                         ", tolerance " + text(tol) + ")");
   };
 
-  std::vector<double> diagonal(n);
+  std::vector<std::complex<double>> diagonal(n);
   for (std::size_t i = 0; i < n; ++i) {
     for (std::size_t j = 0; j < n; ++j) {
       const auto elem = detail::nothrow_call(file, line, [&] {
@@ -135,38 +139,37 @@ void expect_diagonal_at(const char *file, int line, Ctx &ctx,
         }
         continue;
       }
-      if (!close(im, 0.0)) {
-        fail_part("imaginary", i, i, im, 0.0);
+      if (arrangement == diag_order::as_listed) {
+        if (!close_within(im, expected[i].imag(), tol)) {
+          fail_part("imaginary", i, i, im, expected[i].imag());
+        }
+        if (!close_within(re, expected[i].real(), tol)) {
+          fail_part("real", i, i, re, expected[i].real());
+        }
       }
-      if (arrangement == diag_order::as_listed && !close(re, expected[i])) {
-        fail_part("real", i, i, re, expected[i]);
-      }
-      diagonal[i] = re;
+      diagonal[i] = {re, im};
     }
   }
 
-  if (arrangement == diag_order::any) {
-    // A NaN breaks the strict weak ordering std::sort requires; the expected
-    // values were checked for one on entry.
-    for (std::size_t i = 0; i < n; ++i) {
-      if (std::isnan(diagonal[i])) {
-        detail::fail_at(file, line,
-                        "real part at " + coors_text(i, i) + " is NaN");
-      }
-    }
-    auto wanted = expected;
-    std::sort(diagonal.begin(), diagonal.end());
-    std::sort(wanted.begin(), wanted.end());
-    for (std::size_t k = 0; k < n; ++k) {
-      if (!close(diagonal[k], wanted[k])) {
-        detail::fail_at(file, line,
-                        "sorted diagonal real parts differ at position " +
-                            std::to_string(k) + ": " + text(diagonal[k]) +
-                            " != " + text(wanted[k]) + " (tolerance " +
-                            text(tol) + ")");
-      }
-    }
+  if (arrangement == diag_order::any &&
+      !close_in_some_order(diagonal, expected, tol)) {
+    detail::fail_at(file, line,
+                    "diagonal " + list_text(diagonal) +
+                        " agrees with expected " + list_text(expected) +
+                        " in no order (tolerance " + text(tol) + ")");
   }
+}
+
+/// expect_diagonal_at with real expected values.
+template <typename Ctx, typename DiagT>
+void expect_diagonal_at(const char *file, int line, Ctx &ctx,
+                        const DiagT &tensor,
+                        const std::vector<double> &expected, double tol,
+                        diag_order arrangement = diag_order::as_listed) {
+  expect_diagonal_at(
+      file, line, ctx, tensor,
+      std::vector<std::complex<double>>(expected.begin(), expected.end()), tol,
+      arrangement);
 }
 
 /// The real parts of the diagonal of `tensor`, of any tensor type, read at
@@ -197,7 +200,7 @@ std::vector<double> real_diagonal_of_at(const char *file, int line, Ctx &ctx,
   return diagonal;
 }
 
-/// expect_diagonal_at with the expected values in an array, as the diag tests
+/// expect_diagonal_at with real expected values in an array, as the diag tests
 /// hold them; a braced list such as {3.0, 1.0} also binds here.
 template <typename Ctx, typename DiagT, std::size_t N>
 void expect_diagonal_at(const char *file, int line, Ctx &ctx,

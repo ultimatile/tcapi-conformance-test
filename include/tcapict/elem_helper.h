@@ -2,11 +2,48 @@
 
 #include <tcapi/tcapi.h>
 
+#include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstddef>
+#include <numeric>
 #include <type_traits>
+#include <vector>
 
 namespace tcapict {
+
+/// True when `actual` differs from `expected` by less than `tol`, or equals it
+/// when `tol` is zero.
+template <typename Real>
+bool close_within(double actual, double expected, Real tol) {
+  return tol == 0 ? actual == expected : std::abs(actual - expected) < tol;
+}
+
+/// True when `actual`, in some order, agrees with `expected` by close_within in
+/// both parts. It does not sort, since rounding can order two equal real parts
+/// either way.
+inline bool
+close_in_some_order(const std::vector<std::complex<double>> &actual,
+                    const std::vector<std::complex<double>> &expected,
+                    double tol) {
+  if (actual.size() != expected.size()) {
+    return false;
+  }
+  std::vector<std::size_t> order(actual.size());
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  do {
+    bool all_close = true;
+    for (std::size_t i = 0; all_close && i < order.size(); ++i) {
+      const auto &value = actual[order[i]];
+      all_close = close_within(value.real(), expected[i].real(), tol) &&
+                  close_within(value.imag(), expected[i].imag(), tol);
+    }
+    if (all_close) {
+      return true;
+    }
+  } while (std::next_permutation(order.begin(), order.end()));
+  return false;
+}
 
 /// Construct an element value from real and imaginary parts.
 /// For real tensor types, the imaginary part is ignored.
@@ -70,6 +107,12 @@ template <typename TenT> double imag_part(tcapi::elem_t<TenT> elem) {
   } else {
     return 0.0;
   }
+}
+
+/// The element as a complex value.
+template <typename TenT>
+std::complex<double> complex_value(tcapi::elem_t<TenT> elem) {
+  return {real_part<TenT>(elem), imag_part<TenT>(elem)};
 }
 
 /// True when the tensor type's element type is complex.
