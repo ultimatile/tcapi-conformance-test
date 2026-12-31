@@ -1474,6 +1474,7 @@ void expect_eigenpairs(tcapi_test_fixture<TenT> &fix, const matrix &a,
     TCAPICT_ASSERT(row.size() == n);
   }
   TCAPICT_EXPECT_DIAGONAL(ctx, lambda_mat, eigenvalues, tol, arrangement);
+  TCAPICT_ASSERT(tcapi::order(ctx, v) == 2);
   const auto shape = tcapi::shape(ctx, v);
   TCAPICT_ASSERT(shape.size() == 2 && static_cast<std::size_t>(shape[0]) == n &&
                  static_cast<std::size_t>(shape[1]) == n);
@@ -1488,7 +1489,9 @@ void expect_eigenpairs(tcapi_test_fixture<TenT> &fix, const matrix &a,
       largest = std::max(largest, std::abs(column[i]));
     }
     const std::string label = "column " + std::to_string(j) + " of v";
-    TCAPICT_ASSERT_MSG(largest > 0.0, label + " is all zeros or NaNs");
+    TCAPICT_ASSERT_MSG(largest > 0.0 && std::isfinite(largest),
+                       label +
+                           " is all zeros or NaNs, or has an infinite modulus");
     for (auto &value : column) {
       value /= largest;
     }
