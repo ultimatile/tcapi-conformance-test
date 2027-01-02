@@ -1580,6 +1580,9 @@ template <typename TenT> void test_eig_distinct(tcapi_test_fixture<TenT> &fix) {
   auto matrix = tcapi::zeros<TenT>(fix.context(), {2, 2});
   TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
   eigen_check::check_eig(fix, matrix, a, {-1.0, 2.0});
+  // Input unchanged; see "Out-of-place inputs" in CONTRIBUTING.md.
+  TCAPICT_EXPECT_ELEMS(fix, matrix, {2, 2}, eigen_check::elems_of(a),
+                       tol_category::exact);
 #else
   (void)fix;
 #endif
@@ -1599,6 +1602,9 @@ void test_eig_complex_eigenvalues(tcapi_test_fixture<TenT> &fix) {
   TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
   eigen_check::check_eig(fix, matrix, a,
                          eigen_check::general_eigenvalues<TenT>());
+  // Input unchanged; see "Out-of-place inputs" in CONTRIBUTING.md.
+  TCAPICT_EXPECT_ELEMS(fix, matrix, {3, 3}, eigen_check::elems_of(a),
+                       tol_category::exact);
 #else
   (void)fix;
 #endif
@@ -1636,6 +1642,9 @@ void test_eigh_ascending(tcapi_test_fixture<TenT> &fix) {
   auto matrix = tcapi::zeros<TenT>(fix.context(), {2, 2});
   TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
   eigen_check::check_eigh(fix, matrix, a, {1.0, 3.0});
+  // Input unchanged; see "Out-of-place inputs" in CONTRIBUTING.md.
+  TCAPICT_EXPECT_ELEMS(fix, matrix, {2, 2}, eigen_check::elems_of(a),
+                       tol_category::exact);
 #else
   (void)fix;
 #endif
@@ -1655,6 +1664,9 @@ void test_eigh_hermitian(tcapi_test_fixture<TenT> &fix) {
   TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
   eigen_check::check_eigh(fix, matrix, a,
                           eigen_check::hermitian_eigenvalues<TenT>());
+  // Input unchanged; see "Out-of-place inputs" in CONTRIBUTING.md.
+  TCAPICT_EXPECT_ELEMS(fix, matrix, {3, 3}, eigen_check::elems_of(a),
+                       tol_category::exact);
 #else
   (void)fix;
 #endif
@@ -2691,9 +2703,9 @@ void test_eigvals_complex_eigenvalues(tcapi_test_fixture<TenT> &fix) {
   TCAPICT_RETURN_IF_SINGLE_PRECISION;
 #endif
   auto &ctx = fix.context();
+  const auto a = eigen_check::general_input<TenT>();
   auto matrix = tcapi::zeros<TenT>(ctx, {3, 3});
-  TCAPICT_SET_ELEMS(fix, matrix,
-                    eigen_check::elems_of(eigen_check::general_input<TenT>()));
+  TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
 
   tcapi::cplx_ten_t<TenT> eigenvalues;
   tcapi::eigvals(ctx, matrix, 1, eigenvalues);
@@ -2702,6 +2714,9 @@ void test_eigvals_complex_eigenvalues(tcapi_test_fixture<TenT> &fix) {
       close_in_some_order(eigen_check::list_values(ctx, eigenvalues, 3),
                           eigen_check::general_eigenvalues<TenT>(),
                           tolerance(fix, tol_category::factorization)));
+  // Input unchanged; see "Out-of-place inputs" in CONTRIBUTING.md.
+  TCAPICT_EXPECT_ELEMS(fix, matrix, {3, 3}, eigen_check::elems_of(a),
+                       tol_category::exact);
 #else
   (void)fix;
 #endif
@@ -2716,9 +2731,9 @@ void test_eigvalsh_hermitian(tcapi_test_fixture<TenT> &fix) {
   TCAPICT_RETURN_IF_SINGLE_PRECISION;
 #endif
   auto &ctx = fix.context();
+  const auto a = eigen_check::hermitian_input<TenT>();
   auto matrix = tcapi::zeros<TenT>(ctx, {3, 3});
-  TCAPICT_SET_ELEMS(
-      fix, matrix, eigen_check::elems_of(eigen_check::hermitian_input<TenT>()));
+  TCAPICT_SET_ELEMS(fix, matrix, eigen_check::elems_of(a));
 
   tcapi::real_ten_t<TenT> eigenvalues;
   tcapi::eigvalsh(ctx, matrix, 1, eigenvalues);
@@ -2730,6 +2745,9 @@ void test_eigvalsh_hermitian(tcapi_test_fixture<TenT> &fix) {
   for (std::size_t i = 0; i < expected.size(); ++i) {
     TCAPICT_ASSERT_CLOSE(values[i].real(), expected[i].real(), tol);
   }
+  // Input unchanged; see "Out-of-place inputs" in CONTRIBUTING.md.
+  TCAPICT_EXPECT_ELEMS(fix, matrix, {3, 3}, eigen_check::elems_of(a),
+                       tol_category::exact);
 #else
   (void)fix;
 #endif
